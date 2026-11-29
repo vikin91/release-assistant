@@ -505,3 +505,21 @@ func TestIncludedPinningPRHasNoChoiceControls(t *testing.T) {
 		})
 	}
 }
+
+func TestPRListShowsCreationAndUpdateAges(t *testing.T) {
+	config := validACS5Config()
+	now := time.Now()
+	source := config.ACS()
+	pr := release.PR{
+		Target: release.Target{Repo: source.Repo, PR: 19}, Base: source.Branch, State: "open", Author: "test[bot]",
+		Evidence:  release.Evidence{Known: true, At: now},
+		CreatedAt: now.Add(-2*time.Hour - 30*time.Minute), UpdatedAt: now.Add(-5*time.Minute - 30*time.Second),
+	}
+	snapshot := app.Snapshot{Config: config, Repositories: []release.Repository{{Source: source, PRs: []release.PR{pr}}}}
+	panel := activityPanel(t, newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t), "acs-prs")
+	metadata := between(t, panel, `class="pr-meta"`, "</div>")
+	if !strings.Contains(metadata, "<span>@test[bot]</span> · <span>open</span>") ||
+		!strings.Contains(metadata, " · created 2h ago · updated 5m ago") {
+		t.Fatalf("unexpected PR metadata: %s", metadata)
+	}
+}

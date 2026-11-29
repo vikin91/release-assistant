@@ -67,7 +67,7 @@
                 <a aria-describedby="new-tab-description" href="{{url .PR.URL}}" target="_blank" rel="noreferrer">#{{.PR.Target.PR}} {{.PR.Title}}</a>
                 {{if $.Snapshot.RequirePRLabel}}{{template "pr-label-badge" .PR}}{{end}}
                 <div class="pr-meta">
-                  {{template "pr-identity-summary" .PR}}
+                  {{template "pr-identity-summary" .PR}}{{if not .PR.CreatedAt.IsZero}} · created {{prAge .PR.CreatedAt}}{{end}}{{if not .PR.UpdatedAt.IsZero}} · updated {{prAge .PR.UpdatedAt}}{{end}}
                   {{if $confirmedPinning}} · <a class="muted" href="{{profilePage $.ProfileID "acs-prs"}}#pinning-details" data-open-section>Pinning PR</a>{{end}}
                   {{if eq (truth $row.MergeStatus) "yes"}}<span class="pill yes">Ready to merge</span>
                   {{else if eq (truth $row.MergeStatus) "no"}}<span class="pill no">Merge blocked</span>{{end}}

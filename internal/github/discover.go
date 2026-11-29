@@ -77,6 +77,8 @@ type (
 		ChangedFiles       *int              `json:"changed_files"`
 		Merged             bool              `json:"merged"`
 		MergedAt           *time.Time        `json:"merged_at"`
+		CreatedAt          time.Time         `json:"created_at"`
+		UpdatedAt          time.Time         `json:"updated_at"`
 		MergeCommitSHA     string            `json:"merge_commit_sha"`
 		MergeState         string            `json:"mergeable_state"`
 		RequestedReviewers []json.RawMessage `json:"requested_reviewers"`
@@ -663,6 +665,7 @@ func convertPR(repo string, p prResponse) release.PR {
 	r := release.PR{
 		Target: release.Target{Repo: repo, PR: p.Number}, SHA: p.Head.SHA,
 		Title: p.Title, Author: p.User.Login, URL: p.HTMLURL, State: state, Base: p.Base.Ref,
+		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt,
 		MergeSHA: p.MergeCommitSHA, MergeState: p.MergeState, Merged: p.Merged || p.MergedAt != nil, Draft: p.Draft,
 		ReviewRequested: len(p.RequestedReviewers) > 0 || len(p.RequestedTeams) > 0,
 		Evidence:        release.Evidence{At: time.Now(), URL: p.HTMLURL, Known: p.Head.SHA != ""},

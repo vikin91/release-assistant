@@ -57,6 +57,8 @@ type (
 		Evidence                                       Evidence
 		Checks                                         []Check
 		ChecksEvidence                                 Evidence
+		// CreatedAt and UpdatedAt are the PR timestamps reported by GitHub.
+		CreatedAt, UpdatedAt time.Time
 		// MergeState is GitHub's policy verdict for the open PR.
 		MergeState string
 		// RequiredChecksError describes incomplete discovery of the branch's required checks.

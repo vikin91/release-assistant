@@ -80,6 +80,7 @@ func New(application Application) (http.Handler, error) {
 		"truth":        truthLabel, "when": formatTime, "quotaReset": quotaReset, "url": safeURL,
 		"checkAge": formatCheckAge,
 		"imageAge": formatImageAge,
+		"prAge":    formatPRAge,
 		"readWait": formatReadWait,
 		"activity": activityText, "commentURL": commentURL, "profilePage": profilePageURL,
 		"profileAction": func(id string) string {
@@ -740,6 +741,21 @@ func formatTime(t time.Time) string {
 		return "time unavailable"
 	}
 	return t.Local().Format("2006-01-02 15:04:05 MST")
+}
+
+func formatPRAge(timestamp time.Time) string {
+	const day = 24 * time.Hour
+	age := time.Since(timestamp)
+	switch {
+	case age < time.Minute:
+		return "just now"
+	case age < time.Hour:
+		return fmt.Sprintf("%dm ago", age/time.Minute)
+	case age < day:
+		return fmt.Sprintf("%dh ago", age/time.Hour)
+	default:
+		return fmt.Sprintf("%dd ago", age/day)
+	}
 }
 
 func formatImageAge(timestamp time.Time) string {
