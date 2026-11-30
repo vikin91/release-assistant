@@ -55,7 +55,7 @@ func TestSavedRCVulnerabilitySummaryGroupsCVEsByImagePackageAndScore(t *testing.
 	if got := html.UnescapeString(between(t, summary, "<pre><code>", "</code></pre>")); got != want {
 		t.Errorf("CVE summary:\n%s\nwant:\n%s", got, want)
 	}
-	if !strings.Contains(summary, `class="copyable-text"`) ||
+	if !strings.Contains(summary, `class="copyable-text rerun-command"`) ||
 		!strings.Contains(summary, `data-copy-text data-copy-links>Copy CVE summary</button>`) {
 		t.Error("CVE summary has no copy control")
 	}

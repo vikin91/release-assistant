@@ -4,7 +4,7 @@
 {{with index . 0}}{{if .HoldSummary.Count}}
 <section class="panel" id="rc-vulnerability-summary" aria-labelledby="rc-vulnerability-summary-title">
     <h3 id="rc-vulnerability-summary-title">{{if .Historical}}Saved {{end}}CVE summary</h3>
-    <div class="copyable-text">
+    <div class="copyable-text rerun-command">
       <pre><code>{{.Target.Tag}} — {{if eq .HoldSummary.Count 1}}1 CVE meets{{else}}{{.HoldSummary.Count}} distinct CVEs meet{{end}} the internal hold criteria
 {{- range .HoldSummary.Groups}}
 
