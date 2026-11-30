@@ -2,8 +2,8 @@
 {{$retryAt := .Snapshot.RCVulnerabilityRetryAt}}
 {{with .VulnerabilityReviews}}
 {{with index . 0}}{{if .HoldSummary.Count}}
-<section class="panel" id="rc-vulnerability-summary" aria-labelledby="rc-vulnerability-summary-title">
-    <h3 id="rc-vulnerability-summary-title">{{if .Historical}}Saved {{end}}CVE summary</h3>
+<details class="panel" id="rc-vulnerability-summary" open>
+    <summary id="rc-vulnerability-summary-title" class="section-summary">{{if .Historical}}Saved {{end}}CVE summary</summary>
     <div class="copyable-text rerun-command">
       <pre><code>{{.Target.Tag}} — {{if eq .HoldSummary.Count 1}}1 CVE meets{{else}}{{.HoldSummary.Count}} distinct CVEs meet{{end}} the internal hold criteria
 {{- range .HoldSummary.Groups}}
@@ -18,7 +18,7 @@
       <button type="button" data-copy-text data-copy-links>Copy CVE summary</button>
       <span role="status" data-copy-status data-live-preserve></span>
     </div>
-</section>
+</details>
 {{end}}{{end}}
 <section class="panel" id="rc-vulnerabilities" aria-labelledby="rc-vulnerabilities-title">
   <h3 id="rc-vulnerabilities-title">Vulnerability review</h3>

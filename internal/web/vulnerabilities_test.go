@@ -35,7 +35,7 @@ func TestSavedRCVulnerabilitySummaryGroupsCVEsByImagePackageAndScore(t *testing.
 	}
 
 	body := newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t)
-	summary := between(t, body, `id="rc-vulnerability-summary"`, "</section>")
+	summary := between(t, body, `<details class="panel" id="rc-vulnerability-summary" open>`, "</details>")
 	fallbackLink := func(id string) string {
 		return `<a href="https://www.cve.org/CVERecord?id=` + id + `">` + id + `</a>`
 	}
@@ -59,7 +59,7 @@ func TestSavedRCVulnerabilitySummaryGroupsCVEsByImagePackageAndScore(t *testing.
 		!strings.Contains(summary, `data-copy-text data-copy-links>Copy CVE summary</button>`) {
 		t.Error("CVE summary has no copy control")
 	}
-	if !strings.Contains(summary, `id="rc-vulnerability-summary-title">Saved CVE summary</h3>`) {
+	if !strings.Contains(summary, `<summary id="rc-vulnerability-summary-title" class="section-summary">Saved CVE summary</summary>`) {
 		t.Error("saved reports should use the saved summary title")
 	}
 }
