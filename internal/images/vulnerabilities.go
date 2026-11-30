@@ -25,19 +25,6 @@ type konfluxScanImage struct {
 	base, digest, authorization string
 }
 
-// VerifyKonfluxImageDigest confirms the registry returned the manifest for the expected digest.
-func (i *Inspector) VerifyKonfluxImageDigest(ctx context.Context, reference string) error {
-	c := i.registry
-	select {
-	case c.probes <- struct{}{}:
-		defer func() { <-c.probes }()
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-	_, err := c.readKonfluxScanImage(ctx, reference)
-	return err
-}
-
 func (c *registryClient) readKonfluxScanImage(ctx context.Context, reference string) (konfluxScanImage, error) {
 	repository, digest, valid := splitReference(reference)
 	if !valid || !strings.HasPrefix(reference, konfluxRepositoryPrefix) || !digestPattern.MatchString(digest) {

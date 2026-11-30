@@ -262,20 +262,15 @@ func TestVulnerabilityReviewBranches(t *testing.T) {
 			omit:   []string{"Tip of the branch", "Reports unavailable"},
 			images: []release.ImageVulnerabilities{{Image: "release-main", Status: "Pending"}},
 		},
-		"partial primary scans and Conforma results": {
+		"available image report while other images are pending": {
 			head: "branch",
-			want: []string{"Some reports unavailable", "Scan report unavailable", "CVE-roxctl</td>", "CVE-2026-1234 <small", "Conforma only", "Unknown · CVSS unavailable"},
-			omit: []string{"Tip of the branch", "Scans in progress", "roxctl only"},
+			want: []string{"1 of 2 Konflux image scans available", "Scan pending", "CVE-roxctl</td>", "sqlite-libs", "3.34.1-11.el9_8", "0:3.34.1-12.el9_9", "Unknown · CVSS unavailable"},
+			omit: []string{"Tip of the branch", "Conforma only", "Developer policy · commit evidence"},
 			images: []release.ImageVulnerabilities{
 				{Image: "release-main", Status: "Available", Findings: []release.Vulnerability{
-					{ID: "CVE-roxctl", Severity: "Important", Fixed: "2"},
+					{ID: "CVE-roxctl", Severity: "Important", Package: "sqlite-libs", Installed: "3.34.1-11.el9_8", Fixed: "0:3.34.1-12.el9_9"},
 				}},
-				{Image: "release-operator", Status: "Unavailable", ConformaReport: release.ConformaReport{
-					Digest: "sha256:operator",
-					Findings: []release.ConformaFinding{
-						{ID: "CVE-2026-1234", Rule: "cve.cve_warnings", Message: "CVE-2026-1234 vulnerability of high security level"},
-					},
-				}},
+				{Image: "release-operator", Status: "Pending"},
 			},
 		},
 		"unverified branch head": {

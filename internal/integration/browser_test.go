@@ -346,26 +346,16 @@ func (f *browserFixture) ReadBranchVulnerabilityChecks(_ context.Context, _ rele
 		DetailsURL: "https://example.com/fixture-snapshot",
 	}}
 	if f.vulnerabilityReview {
-		checks = append(checks,
-			release.ValidationCheck{ID: 1, App: "red-hat-konflux",
-				Check: release.Check{Name: "Red Hat Konflux / main-on-push", Status: "completed", Conclusion: "success"}},
-			release.ValidationCheck{ID: 2, App: "red-hat-konflux", ConformaDetails: "https://example.com/fixture-conforma",
-				Check: release.Check{Name: "Red Hat Konflux / acs-conforma-dev-4-10 / main-4-10", Status: "completed", Conclusion: "failure"}},
-		)
+		checks = append(checks, release.ValidationCheck{
+			ID: 1, App: "red-hat-konflux",
+			Check: release.Check{Name: "Red Hat Konflux / main-on-push", Status: "completed", Conclusion: "success"},
+		})
 	}
 	return checks, nil
 }
 
 func (f *browserFixture) ReadBranchImageDigest(context.Context, release.Source, string, release.ValidationCheck, string) (string, error) {
 	return "sha256:fixture-digest", nil
-}
-
-func (f *browserFixture) VerifyKonfluxImageDigest(context.Context, string) error { return nil }
-
-func (f *browserFixture) ReadConformaReport(_ context.Context, _ int64, url, _, digest string) release.ConformaReport {
-	return release.ConformaReport{Digest: digest, RunURL: url, Findings: []release.ConformaFinding{{
-		ID: "CVE-fixture-early", Rule: "cve.cve_blockers", Message: "CVE-fixture-early vulnerability of critical security level",
-	}}}
 }
 
 func (f *browserFixture) ReadBranchSnapshot(_ context.Context, _ release.Source, _ string, _ release.ValidationCheck) (konflux.BranchSnapshot, error) {
@@ -378,7 +368,7 @@ func (f *browserFixture) ReadBranchSnapshot(_ context.Context, _ release.Source,
 }
 
 func (f *browserFixture) ReadKonfluxScan(_ context.Context, _ string) ([]release.Vulnerability, error) {
-	return []release.Vulnerability{{ID: "CVE-fixture-branch", Severity: "Important", Package: "sqlite-libs", Fixed: "2"}}, nil
+	return []release.Vulnerability{{ID: "CVE-fixture-branch", Severity: "Important", Package: "sqlite-libs", Installed: "1", Fixed: "2"}}, nil
 }
 
 // TestBrowserFixture is an opt-in fixture server for real-browser acceptance checks.
@@ -390,7 +380,6 @@ func TestBrowserFixture(t *testing.T) {
 	dispatcher := dispatch.New(f, f, f, dispatch.Options{EnableWrites: os.Getenv("ACS_BROWSER_ENABLE_WRITES") == "1", Gap: time.Minute})
 	options := app.Options{GitHubReads: githubread.New(nil), Poll: 100 * time.Millisecond, Discovery: 100 * time.Millisecond}
 	if f.vulnerabilityReview {
-		options.Conforma = f
 		options.Initial = release.Config{Version: "4.10.12", Branch: "release-4.10", Components: release.DefaultsFor("4.10.12")}
 		for i := range options.Initial.Components {
 			component := &options.Initial.Components[i]

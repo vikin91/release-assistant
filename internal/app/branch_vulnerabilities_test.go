@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -98,6 +99,7 @@ type earlyBranchFixture struct {
 	*branchVulnerabilityFixture
 	releaseSlowReport <-chan struct{}
 	buildReads        atomic.Int64
+	conformaReads     atomic.Int64
 }
 
 func (f *earlyBranchFixture) ReadBranchVulnerabilityChecks(ctx context.Context, source release.Source, sha string) ([]release.ValidationCheck, error) {
@@ -105,46 +107,50 @@ func (f *earlyBranchFixture) ReadBranchVulnerabilityChecks(ctx context.Context, 
 	if err != nil {
 		return nil, err
 	}
-	for i, image := range []string{"main", "central-db", "operator"} {
-		checks = append(checks,
-			release.ValidationCheck{
-				ID: int64(10 + i), App: "red-hat-konflux",
-				Check: release.Check{Name: "Red Hat Konflux / " + image + "-on-push", Status: "completed", Conclusion: "success"},
-			},
-			release.ValidationCheck{
-				ID: int64(20 + i), App: "red-hat-konflux", ConformaDetails: "https://example.com/policy/" + image,
-				Check: release.Check{Name: "Red Hat Konflux / acs-conforma-dev-5-0 / " + image + "-5-0", Status: "completed", Conclusion: "failure"},
-			})
+	for i, job := range []string{"main-on-push", "retag-fact", "operator-on-push"} {
+		checks = append(checks, release.ValidationCheck{
+			ID: int64(10 + i), App: "red-hat-konflux",
+			Check: release.Check{Name: "Red Hat Konflux / " + job, Status: "completed", Conclusion: "success"},
+		})
 	}
-	return checks, nil
+	return append(checks, release.ValidationCheck{
+		ID: 20, App: "red-hat-konflux", ConformaDetails: "https://example.com/policy/main",
+		Check: release.Check{Name: "Red Hat Konflux / acs-conforma-dev-5-0 / main-5-0", Status: "completed", Conclusion: "failure"},
+	}), nil
 }
 
 func (f *earlyBranchFixture) ReadBranchImageDigest(_ context.Context, _ release.Source, _ string, _ release.ValidationCheck, repository string) (string, error) {
 	f.buildReads.Add(1)
-	return "sha256:" + repository[len("quay.io/rhacs-eng/release-"):], nil
-}
-
-func (f *earlyBranchFixture) VerifyKonfluxImageDigest(_ context.Context, reference string) error {
-	if reference == "quay.io/rhacs-eng/release-operator@sha256:operator" {
-		return errors.New("image digest not found")
+	if repository == "quay.io/rhacs-eng/release-operator" {
+		return "", errors.New("unverified build")
 	}
-	return nil
+	return "sha256:" + strings.TrimPrefix(repository, "quay.io/rhacs-eng/release-"), nil
 }
 
-func (f *earlyBranchFixture) ReadConformaReport(ctx context.Context, _ int64, url, repository, digest string) release.ConformaReport {
-	if repository == "quay.io/rhacs-eng/release-central-db" {
+func (f *earlyBranchFixture) ReadKonfluxScan(ctx context.Context, reference string) ([]release.Vulnerability, error) {
+	f.scans.Add(1)
+	finding := release.Vulnerability{ID: "CVE-fixture", Severity: "Important", Package: "sqlite-libs", Installed: "1", Fixed: "2"}
+	switch reference {
+	case "quay.io/rhacs-eng/release-main@sha256:main":
+		return []release.Vulnerability{finding}, nil
+	case "quay.io/rhacs-eng/release-fact@sha256:fact":
 		select {
 		case <-ctx.Done():
-			return release.ConformaReport{}
+			return nil, ctx.Err()
 		case <-f.releaseSlowReport:
 		}
+		return []release.Vulnerability{finding}, nil
+	case "quay.io/rhacs-eng/release-main@sha256:snapshot-main":
+		finding.Fixed = "3"
+		return []release.Vulnerability{finding}, nil
+	default:
+		return nil, errors.New("unexpected image identity")
 	}
-	if digest == "sha256:snapshot-main" {
-		return release.ConformaReport{Digest: "sha256:main", RunURL: url}
-	}
-	return release.ConformaReport{Digest: digest, RunURL: url, Findings: []release.ConformaFinding{{
-		ID: "CVE-fixture", Rule: "cve.cve_blockers", Message: "CVE-fixture vulnerability of critical security level",
-	}}}
+}
+
+func (f *earlyBranchFixture) ReadConformaReport(context.Context, int64, string, string, string) release.ConformaReport {
+	f.conformaReads.Add(1)
+	return release.ConformaReport{}
 }
 
 func TestPendingSnapshotPublishesEachVerifiedReportAndReconcilesDigests(t *testing.T) {
@@ -176,11 +182,12 @@ func TestPendingSnapshotPublishesEachVerifiedReportAndReconcilesDigests(t *testi
 		go func() { done <- refresh() }()
 		synctest.Wait()
 		main := row("release-main")
-		if main.ImageDigest != "sha256:main" || main.Status != "Pending" || len(main.ReviewFindings()) != 1 || !main.ReviewFindings()[0].ConformaOnly {
+		if main.ImageDigest != "sha256:main" || main.Status != "Available" || len(main.Findings) != 1 ||
+			main.Findings[0].Package != "sqlite-libs" || main.Findings[0].Installed != "1" || main.Findings[0].Fixed != "2" {
 			t.Fatalf("verified main report should be visible before other reads finish: %+v", main)
 		}
-		for _, name := range []string{"release-central-db", "release-operator"} {
-			if image := row(name); image.Status != "Pending" || image.ConformaReport.Digest != "" {
+		for _, name := range []string{"release-fact", "release-operator"} {
+			if image := row(name); image.Status != "Pending" || len(image.Findings) != 0 {
 				t.Fatalf("unverified result must remain pending: %+v", image)
 			}
 		}
@@ -188,28 +195,31 @@ func TestPendingSnapshotPublishesEachVerifiedReportAndReconcilesDigests(t *testi
 		if err := <-done; err != nil {
 			t.Fatal(err)
 		}
-		if image := row("release-central-db"); image.ConformaReport.Digest != "sha256:central-db" {
-			t.Fatalf("verified central-db result should be visible: %+v", image)
+		if image := row("release-fact"); image.Status != "Available" || image.ImageDigest != "sha256:fact" {
+			t.Fatalf("verified retag report should be visible without a Conforma check: %+v", image)
 		}
 		if err := refresh(); err != nil {
 			t.Fatal(err)
 		}
-		if got := f.buildReads.Load(); got != 4 || f.scans.Load() != 0 {
-			t.Fatalf("pending preview should reuse verified digests and retry the missing digest; got %d digest reads and %d primary scans", got, f.scans.Load())
+		if builds, scans := f.buildReads.Load(), f.scans.Load(); builds != 4 || scans != 2 {
+			t.Fatalf("pending preview should reuse completed reports; got %d digest reads and %d scan reads", builds, scans)
 		}
 
 		f.snapshot = konflux.BranchSnapshot{Images: map[string]string{
-			"quay.io/rhacs-eng/release-main":       "sha256:snapshot-main",
-			"quay.io/rhacs-eng/release-central-db": "sha256:central-db",
+			"quay.io/rhacs-eng/release-main": "sha256:snapshot-main",
+			"quay.io/rhacs-eng/release-fact": "sha256:fact",
 		}}
 		if err := refresh(); err != nil {
 			t.Fatal(err)
 		}
-		if image := row("release-main"); image.ImageDigest != "sha256:snapshot-main" || image.ConformaReport.Digest != "" {
+		if image := row("release-main"); image.ImageDigest != "sha256:snapshot-main" || len(image.Findings) != 1 || image.Findings[0].Fixed != "3" {
 			t.Fatalf("snapshot digest should displace conflicting early evidence: %+v", image)
 		}
-		if image := row("release-central-db"); image.ConformaReport.Digest != image.ImageDigest || image.ImageDigest != "sha256:central-db" {
-			t.Fatalf("matching Conforma report should carry over to the snapshot: %+v", image)
+		if image := row("release-fact"); image.ImageDigest != "sha256:fact" || len(image.Findings) != 1 || f.scans.Load() != 3 {
+			t.Fatalf("matching report should carry over to the snapshot: %+v, scan reads: %d", image, f.scans.Load())
+		}
+		if s := f.conformaReads.Load(); s != 0 {
+			t.Fatalf("branch preview read %d Conforma logs", s)
 		}
 	})
 }
