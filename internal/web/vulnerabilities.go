@@ -26,19 +26,41 @@ type (
 	holdCVEGroup struct {
 		Label      string
 		ImageCount int
-		CVEs       []holdCVE
+		Count      int
+		Packages   []holdCVEPackage
 	}
 
 	holdCVE struct {
-		Number  int
+		holdCVELink
+		Images []string
+		Fixes  []holdCVEFix
+	}
+
+	holdCVELink struct {
 		ID, URL string
-		Images  []string
-		Fixes   []holdCVEFix
 	}
 
 	holdCVEFix struct {
-		Detail string
+		holdPackageVersion
+		Score  string
+		score  float64
 		Images []string
+	}
+
+	holdPackageVersion struct {
+		Package, Version string
+	}
+
+	holdCVEPackage struct {
+		holdPackageVersion
+		Number, Count int
+		Scores        []holdCVEScore
+	}
+
+	holdCVEScore struct {
+		Label, Images string
+		score         float64
+		CVEs          []holdCVELink
 	}
 
 	imageReview struct {
@@ -147,7 +169,7 @@ func summarizeHoldCVEs(images []imageReview) holdCVESummary {
 			if !exists {
 				i = len(entries)
 				index[finding.ID] = i
-				entries = append(entries, holdCVE{ID: finding.ID})
+				entries = append(entries, holdCVE{holdCVELink: holdCVELink{ID: finding.ID}})
 			}
 			entry := &entries[i]
 			if !slices.Contains(entry.Images, image.Image) {
@@ -156,15 +178,18 @@ func summarizeHoldCVEs(images []imageReview) holdCVESummary {
 			if entry.URL == "" {
 				entry.URL = safeURL(finding.URL)
 			}
-			fix := fmt.Sprintf("%s | CVSS %s | fixed version %s",
-				cmp.Or(finding.Package, "unavailable"),
-				finding.CVSSLabel(),
-				cmp.Or(finding.Fixed, "unavailable"),
-			)
-			fixIndex := slices.IndexFunc(entry.Fixes, func(existing holdCVEFix) bool { return existing.Detail == fix })
+			version := holdPackageVersion{Package: finding.Package, Version: finding.Fixed}
+			score := finding.CVSSLabel()
+			fixIndex := slices.IndexFunc(entry.Fixes, func(fix holdCVEFix) bool {
+				return fix.holdPackageVersion == version && fix.Score == score
+			})
 			if fixIndex < 0 {
 				fixIndex = len(entry.Fixes)
-				entry.Fixes = append(entry.Fixes, holdCVEFix{Detail: fix})
+				fix := holdCVEFix{holdPackageVersion: version, Score: score, score: -1}
+				if finding.CVSS != nil {
+					fix.score = *finding.CVSS
+				}
+				entry.Fixes = append(entry.Fixes, fix)
 			}
 			fixImages := &entry.Fixes[fixIndex].Images
 			if !slices.Contains(*fixImages, image.Image) {
@@ -188,21 +213,64 @@ func summarizeHoldCVEs(images []imageReview) holdCVESummary {
 			}
 			summary.Groups = append(summary.Groups, holdCVEGroup{Label: label, ImageCount: len(entry.Images)})
 		}
-		for j := range entry.Fixes {
-			fix := &entry.Fixes[j]
-			if len(fix.Images) < len(entry.Images) {
-				slices.Sort(fix.Images)
-				fix.Detail += " | " + strings.Join(fix.Images, ", ")
+		group := &summary.Groups[i]
+		group.Count++
+		group.addFixes(entry)
+	}
+	for i := range summary.Groups {
+		packages := summary.Groups[i].Packages
+		for j := range packages {
+			slices.SortFunc(packages[j].Scores, func(a, b holdCVEScore) int {
+				return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.Images, b.Images))
+			})
+			for _, score := range packages[j].Scores {
+				slices.SortFunc(score.CVEs, func(a, b holdCVELink) int { return cmp.Compare(a.ID, b.ID) })
 			}
 		}
-		group := &summary.Groups[i]
-		entry.Number = len(group.CVEs) + 1
-		group.CVEs = append(group.CVEs, entry)
+		slices.SortFunc(packages, func(a, b holdCVEPackage) int {
+			return cmp.Or(cmp.Compare(b.Scores[0].score, a.Scores[0].score),
+				cmp.Compare(a.Package, b.Package), cmp.Compare(a.Version, b.Version))
+		})
+		for j := range packages {
+			packages[j].Number = j + 1
+		}
 	}
 	slices.SortFunc(summary.Groups, func(a, b holdCVEGroup) int {
-		return cmp.Or(cmp.Compare(len(b.CVEs), len(a.CVEs)), cmp.Compare(b.ImageCount, a.ImageCount), cmp.Compare(a.Label, b.Label))
+		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(b.ImageCount, a.ImageCount), cmp.Compare(a.Label, b.Label))
 	})
 	return summary
+}
+
+// addFixes preserves image-specific fixes within a shared CVE section.
+func (group *holdCVEGroup) addFixes(entry holdCVE) {
+	counted := make(map[holdPackageVersion]bool, len(entry.Fixes))
+	for _, fix := range entry.Fixes {
+		i := slices.IndexFunc(group.Packages, func(pkg holdCVEPackage) bool {
+			return pkg.holdPackageVersion == fix.holdPackageVersion
+		})
+		if i < 0 {
+			i = len(group.Packages)
+			group.Packages = append(group.Packages, holdCVEPackage{holdPackageVersion: fix.holdPackageVersion})
+		}
+		pkg := &group.Packages[i]
+		if !counted[fix.holdPackageVersion] {
+			pkg.Count++
+			counted[fix.holdPackageVersion] = true
+		}
+		var images string
+		if len(fix.Images) < len(entry.Images) {
+			slices.Sort(fix.Images)
+			images = strings.Join(fix.Images, ", ")
+		}
+		j := slices.IndexFunc(pkg.Scores, func(row holdCVEScore) bool {
+			return row.Label == fix.Score && row.Images == images
+		})
+		if j < 0 {
+			j = len(pkg.Scores)
+			pkg.Scores = append(pkg.Scores, holdCVEScore{Label: fix.Score, score: fix.score, Images: images})
+		}
+		pkg.Scores[j].CVEs = append(pkg.Scores[j].CVEs, entry.holdCVELink)
+	}
 }
 
 func groupFinding(finding release.Vulnerability) findingGroup {

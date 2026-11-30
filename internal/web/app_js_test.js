@@ -140,9 +140,14 @@ test("copies the exact command text and reports clipboard failures", async () =>
 
 test("copies CVE summary groups and links in both clipboard formats and falls back to plain text", async () => {
   const url = "https://www.cve.org/CVERecord?id=CVE-2026-119373";
-  const heading = "RC summary\n\nrelease-collector + release-fact (1 CVE)\n";
-  const html = `${heading}1. <a href="${url}">CVE-2026-119373</a> | sqlite-libs | CVSS 7.8 | fixed version 2`;
-  const expected = `${heading}1. CVE-2026-119373 (${url}) | sqlite-libs | CVSS 7.8 | fixed version 2`;
+  const secondURL = "https://www.cve.org/CVERecord?id=CVE-2026-119374";
+  const plain = "RC summary\n\nrelease-collector + release-fact (2 CVEs)\n\n" +
+    "1. sqlite-libs → 2 (2 CVEs)\n   CVSS 7.8 · CVE-2026-119373, CVE-2026-119374";
+  const html = "RC summary\n\n<strong>release-collector + release-fact (2 CVEs)</strong>\n\n" +
+    "<strong>1. sqlite-libs → 2</strong> (2 CVEs)\n   CVSS 7.8 · " +
+    `<a href="${url}">CVE-2026-119373</a>, <a href="${secondURL}">CVE-2026-119374</a>`;
+  const expected = "RC summary\n\nrelease-collector + release-fact (2 CVEs)\n\n" +
+    `1. sqlite-libs → 2 (2 CVEs)\n   CVSS 7.8 · CVE-2026-119373 (${url}), CVE-2026-119374 (${secondURL})`;
   const writes = [];
   const clipboard = { write: async ([item]) => writes.push(item), writeText: async (text) => writes.push(text) };
   const page = makePage({ clipboard });
@@ -151,10 +156,11 @@ test("copies CVE summary groups and links in both clipboard formats and falls ba
   const value = {
     innerHTML: html,
     cloneNode() {
-      const copy = { textContent: `${heading}1. CVE-2026-119373 | sqlite-libs | CVSS 7.8 | fixed version 2` };
-      copy.querySelectorAll = () => [{ href: url, after: (suffix) => {
-        copy.textContent = copy.textContent.replace(" |", suffix + " |");
-      } }];
+      const copy = { textContent: plain };
+      copy.querySelectorAll = () => [[url, "CVE-2026-119373"], [secondURL, "CVE-2026-119374"]]
+        .map(([href, id]) => ({ href, after: (suffix) => {
+          copy.textContent = copy.textContent.replace(id, id + suffix);
+        } }));
       return copy;
     },
   };

@@ -9,7 +9,7 @@ import (
 	"release-assistant/internal/release"
 )
 
-func TestRCVulnerabilitySummaryGroupsDistinctCVEsByAffectedImages(t *testing.T) {
+func TestSavedRCVulnerabilitySummaryGroupsCVEsByImagePackageAndScore(t *testing.T) {
 	snapshot := workflowStatusSnapshot()
 	rc := snapshot.Candidate()
 	const id = "CVE-2026-119373"
@@ -21,28 +21,46 @@ func TestRCVulnerabilitySummaryGroupsDistinctCVEsByAffectedImages(t *testing.T) 
 	variant.Fixed = "3"
 	shared := release.Vulnerability{ID: "CVE-2026-123456", Severity: "Critical", Package: "shared", Fixed: "4"}
 	solo := release.Vulnerability{ID: "CVE-2026-654321", Severity: "Important", CVSS: new(8.1), Package: "collector", Fixed: "5"}
+	sameScore := solo
+	sameScore.ID = "CVE-2026-654322"
+	lowerScore := solo
+	lowerScore.ID, lowerScore.CVSS = "CVE-2026-654323", new(7.5)
 	snapshot.RCVulnerabilities = []release.RCVulnerabilities{
-		{Target: rc.Target, SHA: rc.SHA, Images: []release.ImageVulnerabilities{
+		{Target: rc.Target, SHA: rc.SHA, Historical: true, Images: []release.ImageVulnerabilities{
 			{Image: "release-fact", Findings: []release.Vulnerability{finding, shared}},
-			{Image: "release-collector", Findings: []release.Vulnerability{variant, shared, shared, solo, {ID: "CVE-2026-999999", Severity: "Critical"}}},
+			{Image: "release-collector", Findings: []release.Vulnerability{
+				variant, shared, shared, lowerScore, sameScore, solo, {ID: "CVE-2026-999999", Severity: "Critical"},
+			}},
 		}},
 	}
 
 	body := newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t)
 	summary := between(t, body, `id="rc-vulnerability-summary"`, "</section>")
-	want := rc.Target.Tag + " — 3 distinct CVEs meet the internal hold criteria\n\n" +
-		"release-collector + release-fact (2 CVEs)\n" +
-		`1. <a href="https://www.cve.org/CVERecord?id=CVE-2026-123456">CVE-2026-123456</a> | shared | CVSS — | fixed version 4` + "\n" +
-		"2. <a href=\"" + link + "\">" + id + "</a> | sqlite-libs | CVSS 7.8 | fixed version 2 | release-fact\n" +
-		"   sqlite-libs | CVSS 7.8 | fixed version 3 | release-collector\n\n" +
-		"release-collector only (1 CVE)\n" +
-		`1. <a href="https://www.cve.org/CVERecord?id=CVE-2026-654321">CVE-2026-654321</a> | collector | CVSS 8.1 | fixed version 5`
+	fallbackLink := func(id string) string {
+		return `<a href="https://www.cve.org/CVERecord?id=` + id + `">` + id + `</a>`
+	}
+	scanLink := `<a href="` + link + `">` + id + `</a>`
+	want := rc.Target.Tag + " — 5 distinct CVEs meet the internal hold criteria\n\n" +
+		"<strong>release-collector only (3 CVEs)</strong>\n\n" +
+		"<strong>1. collector → 5</strong> (3 CVEs)\n" +
+		"   CVSS 8.1 · " + fallbackLink(solo.ID) + ", " + fallbackLink(sameScore.ID) + "\n" +
+		"   CVSS 7.5 · " + fallbackLink(lowerScore.ID) + "\n\n" +
+		"<strong>release-collector + release-fact (2 CVEs)</strong>\n\n" +
+		"<strong>1. sqlite-libs → 2</strong> (1 CVE)\n" +
+		"   CVSS 7.8 (release-fact) · " + scanLink + "\n\n" +
+		"<strong>2. sqlite-libs → 3</strong> (1 CVE)\n" +
+		"   CVSS 7.8 (release-collector) · " + scanLink + "\n\n" +
+		"<strong>3. shared → 4</strong> (1 CVE)\n" +
+		"   CVSS — · " + fallbackLink(shared.ID)
 	if got := html.UnescapeString(between(t, summary, "<pre><code>", "</code></pre>")); got != want {
 		t.Errorf("CVE summary:\n%s\nwant:\n%s", got, want)
 	}
-	if !strings.Contains(summary, `class="copyable-text rerun-command"`) ||
+	if !strings.Contains(summary, `class="copyable-text"`) ||
 		!strings.Contains(summary, `data-copy-text data-copy-links>Copy CVE summary</button>`) {
 		t.Error("CVE summary has no copy control")
+	}
+	if !strings.Contains(summary, `id="rc-vulnerability-summary-title">Saved CVE summary</h3>`) {
+		t.Error("saved reports should use the saved summary title")
 	}
 }
 
