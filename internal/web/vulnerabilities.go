@@ -15,6 +15,7 @@ type (
 		Images               []imageReview
 		HoldSummary          holdCVESummary
 		Available, Scheduled int
+		FoldIndex            int
 		Pending, Hold, Open  bool
 		Branch, AtTip        bool
 		CommitURL            string
@@ -130,6 +131,7 @@ func (p pageModel) VulnerabilityReviews() []vulnerabilityReview {
 	var reviews []vulnerabilityReview
 	for i, rc := range p.Snapshot.RCVulnerabilities {
 		review := formatVulnerabilityReview(rc, false)
+		review.FoldIndex = i
 		review.Open = i == 0 || !p.Snapshot.RCVulnerabilities[0].Complete()
 		review.AtTip = i == 0 && rc.SHA != "" && rc.SHA == p.Snapshot.VulnerabilityBranchSHA
 		if i == 0 {
@@ -144,8 +146,9 @@ func (p pageModel) VulnerabilityReviews() []vulnerabilityReview {
 			tip = release.RCVulnerabilities{SHA: head, Status: "Waiting for Konflux to check the branch tip."}
 		}
 		review := formatVulnerabilityReview(tip, true)
+		review.FoldIndex = len(reviews)
 		review.CommitURL = fmt.Sprintf("https://github.com/%s/commit/%s", reviews[0].Target.Repo, head)
-		reviews = append(reviews, review)
+		reviews = slices.Insert(reviews, 0, review)
 	}
 	return reviews
 }

@@ -258,7 +258,7 @@ func TestVulnerabilityReviewBranches(t *testing.T) {
 			head: "rc", want: []string{"Tip of the branch"}, omit: []string{"<strong>Branch tip</strong>"},
 		},
 		"new tip is waiting for its scan": {
-			head: "branch", want: []string{"<strong>Branch tip</strong>", "Scans in progress", "Scan pending"},
+			head: "branch", want: []string{"<strong>Branch tip</strong>", `class="pill scan-in-progress">Scans in progress</span>`, "Scan pending"},
 			omit:   []string{"Tip of the branch", "Reports unavailable"},
 			images: []release.ImageVulnerabilities{{Image: "release-main", Status: "Pending"}},
 		},
@@ -286,10 +286,34 @@ func TestVulnerabilityReviewBranches(t *testing.T) {
 			snapshot := workflowStatusSnapshot()
 			rc := snapshot.Candidate()
 			snapshot.VulnerabilityBranchSHA = test.head
-			snapshot.RCVulnerabilities = []release.RCVulnerabilities{{Target: rc.Target, SHA: "rc"}}
+			snapshot.RCVulnerabilities = []release.RCVulnerabilities{{
+				Target: rc.Target, SHA: "rc", Images: []release.ImageVulnerabilities{{
+					Image: "release-main", Status: "Available", ConformaReported: true, Findings: []release.Vulnerability{
+						{ID: "CVE-current", Severity: "Critical", Fixed: "2"},
+					},
+				}},
+			}}
 			snapshot.BranchVulnerabilities = release.RCVulnerabilities{SHA: "branch", Images: test.images}
 			body := newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t)
 			section := between(t, body, `id="rc-vulnerabilities"`, "</section>")
+			if test.head == "branch" {
+				tip := strings.Index(section, "<strong>Branch tip</strong>")
+				current := strings.Index(section, "<strong>"+rc.Target.Tag+"</strong>")
+				if tip < 0 || current <= tip {
+					t.Fatal("Branch tip should appear before the newest RC")
+				}
+				details := section[strings.LastIndex(section[:tip], "<details"):tip]
+				if strings.Contains(details, " open") {
+					t.Fatal("Branch tip should start folded")
+				}
+				if !strings.Contains(section, `:rc:0:true" open`) {
+					t.Fatal("newest RC should retain its fold key and start open")
+				}
+				summary := between(t, body, `id="rc-vulnerability-summary"`, "</details>")
+				if !strings.Contains(summary, rc.Target.Tag+" — 1 CVE meets") {
+					t.Fatal("CVE summary should use the newest RC")
+				}
+			}
 			for _, label := range test.want {
 				if !strings.Contains(section, label) {
 					t.Errorf("review is missing %q", label)

@@ -461,7 +461,8 @@ thead th { @apply text-xs font-medium text-muted-foreground; }
 .pill:is(.yes, .good) { --badge-tone: var(--green); }
 .pill.no { --badge-tone: var(--red); }
 .pill.unknown { --badge-tone: var(--amber); }
-.pill:is(.yes, .good, .no, .unknown) {
+.pill.scan-in-progress { --badge-tone: light-dark(#1d4ed8, #93c5fd); }
+.pill:is(.yes, .good, .no, .unknown, .scan-in-progress) {
   color: var(--badge-tone);
   border-color: color-mix(in srgb, var(--badge-tone) 30%, var(--border));
   background: color-mix(in srgb, var(--badge-tone) 10%, var(--card));
