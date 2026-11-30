@@ -634,6 +634,9 @@ func assessPinSummary(in Input, repos map[string]Repository, versions map[string
 		return summary
 	}
 	if pr.Merged || strings.EqualFold(pr.State, "merged") {
+		if acs.PinningPins.Evidence.Fresh() {
+			summary.PRVersionsStatus = comparePins(acs.PinningPins.Versions, comparisonVersions, in.Config.Components)
+		}
 		summary.PRStatus = summary.BranchStatus
 		switch summary.PRStatus {
 		case Yes:
@@ -675,6 +678,7 @@ func assessPinSummary(in Input, repos map[string]Repository, versions map[string
 		return summary
 	}
 	proposedStatus := comparePins(acs.PinningPins.Versions, comparisonVersions, in.Config.Components)
+	summary.PRVersionsStatus = proposedStatus
 	if proposedStatus == No {
 		summary.PRStatus = No
 		summary.PRSummary = "Pinning PR versions differ from selected component versions."

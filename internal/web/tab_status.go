@@ -104,6 +104,7 @@ func (p pageModel) workflowStatuses() map[string]tabStatus {
 	statuses := map[string]tabStatus{
 		"component-prs":      componentPRs,
 		"component-releases": p.componentReleaseStatus(componentPRs.State == tabComplete),
+		"create-pinning-pr":  p.createPinningStatus(),
 		"acs-prs":            acsPRs,
 		"acs-rcs":            p.rcStatus(),
 		"rc-vulnerabilities": p.vulnerabilityStatus(),
@@ -301,6 +302,34 @@ func (p pageModel) componentImageStatus(name, tag string) tabStatus {
 		return unobserved
 	}
 	return images
+}
+
+func (p pageModel) createPinningStatus() tabStatus {
+	pins := p.Snapshot.Assessment.Pins
+	if duplicate := p.Snapshot.PinningPreview.Duplicate; duplicate > 0 {
+		return tabStatus{State: tabComplete, Reason: fmt.Sprintf("Open PR #%d already proposes the selected pin changes.", duplicate)}
+	}
+	if p.ACS == nil {
+		return tabStatus{State: tabPending}
+	}
+	switch {
+	case pins.PRVersionsStatus == release.Yes:
+		return tabStatus{State: tabComplete, Reason: fmt.Sprintf("Pinning PR #%d contains the selected component versions.", pins.PRNumber)}
+	case pins.PRVersionsStatus == release.No:
+		return tabStatus{State: tabActionNeeded, Reason: fmt.Sprintf("Pinning PR #%d has different component versions.", pins.PRNumber)}
+	case p.ACS.PinningEvidence.Error != "" || p.ACS.PinningPins.Evidence.Error != "":
+		return tabStatus{State: tabNeedsAttention, Reason: "Unable to verify the pinning PR and its component versions."}
+	case p.PinPRState == "Closed":
+		return tabStatus{State: tabActionNeeded, Reason: "Select or create a replacement for the closed pinning PR."}
+	case pins.PRNumber > 0 || p.Snapshot.PendingPinningPR > 0:
+		return tabStatus{State: tabPending}
+	case p.ACS.PinDiscovery.Evidence.Error != "":
+		return tabStatus{State: tabNeedsAttention, Reason: "Unable to check open ACS PRs for matching pin changes."}
+	case p.ACS.PinDiscovery.Evidence.Fresh():
+		return tabStatus{State: tabActionNeeded, Reason: "Select or create a pinning PR for the selected component versions."}
+	default:
+		return tabStatus{State: tabPending}
+	}
 }
 
 func (p pageModel) pinStatus() tabStatus {

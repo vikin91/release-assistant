@@ -260,6 +260,59 @@ func TestWorkflowPinningAndRCStatuses(t *testing.T) {
 	assertTabStatus(t, s, "acs-prs", tabNeedsAttention, "pins still differ")
 }
 
+func TestCreatePinningPRStatus(t *testing.T) {
+	for name, tc := range map[string]struct {
+		update func(*app.Snapshot, *release.Repository)
+		want   tabState
+		reason string
+	}{
+		"merged PR contains the selected pins": {
+			want: tabComplete, reason: "PR #53 contains the selected component versions",
+		},
+		"open PR contains the selected pins while waiting for review": {
+			update: func(_ *app.Snapshot, acs *release.Repository) {
+				acs.PinningPR.Merged, acs.PinningPR.State, acs.PinningPR.ReviewRequested = false, "open", true
+				acs.Pins.Versions["fact"] = "3.25.0"
+			},
+			want: tabComplete, reason: "PR #53 contains the selected component versions",
+		},
+		"selected pins are newer than the merged PR": {
+			update: func(s *app.Snapshot, acs *release.Repository) {
+				s.Choices.Tags["fact"], acs.Pins.Versions["fact"] = "3.25.2", "3.25.2"
+			},
+			want: tabActionNeeded, reason: "PR #53 has different component versions",
+		},
+		"verified duplicate is already open": {
+			update: func(s *app.Snapshot, acs *release.Repository) {
+				s.Config.PinningPR, acs.PinningPR = 0, nil
+				s.PinningPreview.Duplicate = 54
+			},
+			want: tabComplete, reason: "Open PR #54",
+		},
+		"no matching PR after discovery": {
+			update: func(s *app.Snapshot, acs *release.Repository) {
+				s.Config.PinningPR, acs.PinningPR = 0, nil
+				acs.PinDiscovery.Evidence = acs.Evidence
+			},
+			want: tabActionNeeded, reason: "Select or create a pinning PR",
+		},
+		"pinning evidence is historical": {
+			update: func(_ *app.Snapshot, acs *release.Repository) {
+				acs.PinningPins.Evidence.Historical = true
+			},
+			want: tabPending,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := workflowStatusSnapshot()
+			if tc.update != nil {
+				tc.update(&s, &s.Repositories[len(s.Config.Components)])
+			}
+			assertTabStatus(t, s, "create-pinning-pr", tc.want, tc.reason)
+		})
+	}
+}
+
 func TestWorkflowTabStatusIsRenderedWithAccessibleReason(t *testing.T) {
 	s := workflowStatusSnapshot()
 	component := &s.Repositories[0]
@@ -274,6 +327,7 @@ func TestWorkflowTabStatusIsRenderedWithAccessibleReason(t *testing.T) {
 		`class="tab-status action-needed" aria-hidden="true">→`,
 		`<strong>Action needed</strong> · Decide whether to include 1 PR.`,
 		`aria-label="4. ACS RCs · In progress · Images are available. Waiting for RC build checks."`,
+		`aria-label="Create pinning PR · Complete · Pinning PR #53 contains the selected component versions."`,
 	} {
 		if !strings.Contains(body, marker) {
 			t.Errorf("missing %q", marker)

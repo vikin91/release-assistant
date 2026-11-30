@@ -180,6 +180,8 @@ type (
 		PRNumber                   int
 		PRURL, PRSummary, PRReason string
 		PRStatus                   Truth
+		// PRVersionsStatus compares the PR's own pins with the selected versions.
+		PRVersionsStatus Truth
 		// PROpen identifies a verified open PR targeting the configured ACS branch.
 		PROpen bool
 		// PRProblems lists version mismatches, missing inputs, or failed PR requests.
