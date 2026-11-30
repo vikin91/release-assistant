@@ -51,7 +51,7 @@ func TestVulnerabilityScanPublishesWhileConformaLoads(t *testing.T) {
 			}}
 		}}
 		resume := make(chan struct{})
-		s.planner = waitingConformaPlanner{fixture: f, resume: resume}
+		s.options.Conforma = waitingConformaPlanner{fixture: f, resume: resume}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		go s.refreshRCVulnerabilities(ctx, s.generation, s.workRevision)

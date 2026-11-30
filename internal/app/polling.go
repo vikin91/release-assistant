@@ -43,6 +43,7 @@ const (
 	pollComponentTagHistory
 	pollRCVulnerabilities
 	pollManualComponentTags
+	pollBranchVulnerabilities
 
 	sourceReadLimit               = 80
 	defaultStartupSourceReadLimit = 240
@@ -149,6 +150,11 @@ func (s *Session) pollJobs(source release.Source) []pollJob {
 		fmt.Fprintf(&images, "/%d", s.imageRefresh)
 		jobs = append(jobs, pollJob{kind: pollImages, setting: ReleaseImages, identity: images.String(), imageRefresh: s.imageRefresh})
 	}
+	if acs && s.canReadBranchVulnerabilities() {
+		if head := vulnerabilityBranchSHA(repo); head != "" && head != sha {
+			jobs = append(jobs, pollJob{kind: pollBranchVulnerabilities, setting: tagChecks, identity: head})
+		}
+	}
 	return jobs
 }
 
@@ -248,8 +254,9 @@ var pollReadNames = [...]string{
 	pollTags: "Tag and RC discovery", pollPRs: "PR discovery",
 	pollChecks: "PR status", pollTagChecks: "Tag checks",
 	pollBuilds: "Konflux and build checks", pollImages: "Release images",
-	pollComponentTagHistory: "Component tag PR history",
-	pollRCVulnerabilities:   "RC vulnerability reports",
+	pollComponentTagHistory:   "Component tag PR history",
+	pollRCVulnerabilities:     "RC vulnerability reports",
+	pollBranchVulnerabilities: "Branch tip vulnerability reports",
 }
 
 func (s *Session) fetchPoll(ctx context.Context, generation, revision uint64, source release.Source, job pollJob) error {
@@ -292,6 +299,8 @@ func (s *Session) fetchPoll(ctx context.Context, generation, revision uint64, so
 	case pollRCVulnerabilities:
 		s.refreshRCVulnerabilities(githubread.WithPriority(ctx, githubread.Background, source.Repo), generation, revision)
 		return nil
+	case pollBranchVulnerabilities:
+		return s.refreshBranchVulnerabilities(githubread.WithPriority(ctx, githubread.Background, source.Repo), generation, revision, job.identity)
 	case pollComponentTagHistory:
 		return s.refreshComponentTagHistory(githubread.WithPriority(ctx, githubread.Background, source.Repo), generation, revision, source)
 	case pollBuilds:

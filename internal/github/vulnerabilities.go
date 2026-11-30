@@ -38,6 +38,20 @@ type (
 	}
 )
 
+// ReadBranchVulnerabilityChecks reads check runs on the exact GitHub commit.
+func (c *Client) ReadBranchVulnerabilityChecks(ctx context.Context, source release.Source, sha string) ([]release.ValidationCheck, error) {
+	if !release.ValidRepo(source.Repo) || !release.ValidRef(sha) {
+		return nil, fmt.Errorf("release branch commit could not be identified")
+	}
+	runs, err := c.readCommitCheckRuns(ctx, source.Repo, sha)
+	if err != nil {
+		return nil, fmt.Errorf("read branch vulnerability checks: %w", err)
+	}
+	runs = slices.DeleteFunc(runs, func(run commitCheckRun) bool { return run.HeadSHA != sha })
+	base := "https://github.com/" + source.Repo
+	return validationChecks(runs, nil, nil, sha, base, base+"/commit/"+segment(sha)+"/checks"), nil
+}
+
 // ReadRCVulnerabilities reads reports from the tag-push scan workflow for the exact RC.
 func (c *Client) ReadRCVulnerabilities(ctx context.Context, candidate release.Candidate, descendant string, prior release.RCVulnerabilities, validation release.Validation) release.RCVulnerabilities {
 	review := release.RCVulnerabilities{Target: candidate.Target, SHA: candidate.SHA, DescendantSHA: descendant}

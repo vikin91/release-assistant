@@ -177,9 +177,9 @@ func validationChecks(runs []commitCheckRun, statuses []commitStatus, workflows 
 			continue
 		}
 		names[run.Name] = true
-		check := release.ValidationCheck{Check: run.check(), App: run.App.Slug, ID: run.ID}
+		check := release.ValidationCheck{Check: run.check(), App: run.App.Slug, ID: run.ID, AppID: run.App.ID, DetailsURL: run.DetailsURL}
 		if strings.Contains(check.App, "konflux") && strings.HasPrefix(run.Name, "Red Hat Konflux / acs-conforma-") {
-			check.ConformaDetails, check.AppID = run.DetailsURL, run.App.ID
+			check.ConformaDetails = run.DetailsURL
 			check.ConformaReported = strings.Contains(run.Output.Text, "/logs/verify") &&
 				(strings.Contains(run.Output.Text, "success(es)") || strings.Contains(run.Output.Text, "failure(s)") || strings.Contains(run.Output.Text, "warning(s)"))
 		}

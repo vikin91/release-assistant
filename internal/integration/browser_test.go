@@ -19,6 +19,7 @@ import (
 	"release-assistant/internal/dispatch"
 	"release-assistant/internal/githubread"
 	"release-assistant/internal/images"
+	"release-assistant/internal/konflux"
 	"release-assistant/internal/release"
 	"release-assistant/internal/web"
 )
@@ -337,6 +338,26 @@ func (f *browserFixture) ReadRCVulnerabilities(_ context.Context, rc release.Can
 		{Image: "release-main", Status: main},
 	}
 	return result
+}
+
+func (f *browserFixture) ReadBranchVulnerabilityChecks(_ context.Context, _ release.Source, _ string) ([]release.ValidationCheck, error) {
+	return []release.ValidationCheck{{
+		Check: release.Check{Name: "Red Hat Konflux / create-custom-snapshot"}, App: "red-hat-konflux",
+		DetailsURL: "https://example.com/fixture-snapshot",
+	}}, nil
+}
+
+func (f *browserFixture) ReadBranchSnapshot(_ context.Context, _ release.Source, _ string, _ release.ValidationCheck) (konflux.BranchSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.step < 5 {
+		return konflux.BranchSnapshot{Pending: true}, nil
+	}
+	return konflux.BranchSnapshot{Images: map[string]string{"quay.io/rhacs-eng/release-main": "sha256:fixture-digest"}}, nil
+}
+
+func (f *browserFixture) ReadKonfluxScan(_ context.Context, _ string) ([]release.Vulnerability, error) {
+	return []release.Vulnerability{{ID: "CVE-fixture-branch", Severity: "Important", Package: "sqlite-libs", Fixed: "2"}}, nil
 }
 
 // TestBrowserFixture is an opt-in fixture server for real-browser acceptance checks.

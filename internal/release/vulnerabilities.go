@@ -15,17 +15,21 @@ type (
 		ID, Severity, Package, Installed, Fixed, URL, AdvisoryURL string
 		CVSS                                                      *float64
 		FixAvailable                                              bool
+		// ConformaOnly marks a finding with policy evidence alone.
+		ConformaOnly bool `json:",omitempty"`
 	}
 
 	// ImageVulnerabilities records the available evidence for one Konflux image.
 	ImageVulnerabilities struct {
 		Image, Status, ScanURL, ConformaURL, ConformaStatus string
 		ArtifactID                                          int64
-		ConformaReported                                    bool
-		ConformaDetails                                     string
-		ConformaAppID                                       int64
-		ConformaReport                                      ConformaReport
-		Findings                                            []Vulnerability
+		// ImageDigest binds branch scan results to the snapshot image.
+		ImageDigest      string
+		ConformaReported bool
+		ConformaDetails  string
+		ConformaAppID    int64
+		ConformaReport   ConformaReport
+		Findings         []Vulnerability
 	}
 
 	// RCScanWorkflow identifies the latest tag-triggered image scan run.
@@ -187,7 +191,7 @@ func (image ImageVulnerabilities) ReviewFindings() []Vulnerability {
 			severity = "Unknown"
 		}
 		seen[finding.ID] = true
-		findings = append(findings, Vulnerability{ID: finding.ID, Severity: severity, FixAvailable: fixable})
+		findings = append(findings, Vulnerability{ID: finding.ID, Severity: severity, FixAvailable: fixable, ConformaOnly: true})
 	}
 	SortVulnerabilities(findings)
 	return findings

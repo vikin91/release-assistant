@@ -7,15 +7,12 @@ import (
 	"sync"
 	"time"
 
+	"release-assistant/internal/conforma"
 	"release-assistant/internal/release"
 )
 
 type rcVulnerabilityReader interface {
 	ReadRCVulnerabilities(context.Context, release.Candidate, string, release.RCVulnerabilities, release.Validation) release.RCVulnerabilities
-}
-
-type conformaReportReader interface {
-	ReadConformaReport(context.Context, int64, string, string, string) release.ConformaReport
 }
 
 func (s *Session) refreshRCVulnerabilities(ctx context.Context, generation, revision uint64) {
@@ -69,7 +66,7 @@ func (s *Session) refreshRCVulnerabilities(ctx context.Context, generation, revi
 	}
 
 	evidence := reader.ReadRCVulnerabilities(ctx, candidate, "", currentCache, validation)
-	if conforma, ok := s.planner.(conformaReportReader); ok && registryTag == strings.TrimPrefix(candidate.Target.Tag, "v") && len(evidence.Images) > 0 {
+	if conforma := s.options.Conforma; conforma != nil && registryTag == strings.TrimPrefix(candidate.Target.Tag, "v") && len(evidence.Images) > 0 {
 		observe(candidate, evidence)
 		evidence.Images = slices.Clone(evidence.Images)
 		attachConformaReports(ctx, conforma, registry, evidence.Images, currentCache.Images)
@@ -151,7 +148,7 @@ func applyDashboardVulnerabilities(snapshot *Snapshot, saved map[string]release.
 	}
 }
 
-func attachConformaReports(ctx context.Context, reader conformaReportReader, registry []release.Image, images, previous []release.ImageVulnerabilities) {
+func attachConformaReports(ctx context.Context, reader conforma.Reader, registry []release.Image, images, previous []release.ImageVulnerabilities) {
 	var reads sync.WaitGroup
 	for i := range images {
 		row := &images[i]

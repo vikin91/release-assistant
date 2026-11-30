@@ -18,6 +18,7 @@ import (
 	"release-assistant/internal/apilog"
 	"release-assistant/internal/app"
 	"release-assistant/internal/ciretest"
+	"release-assistant/internal/conforma"
 	"release-assistant/internal/dispatch"
 	"release-assistant/internal/github"
 	"release-assistant/internal/githubread"
@@ -114,6 +115,7 @@ func run() error {
 	plannerConfig.CommentFooter = "<sub>posted from release-assistant " + buildVersion() + "</sub>"
 	planner := konflux.New(plannerConfig)
 	options.KonfluxProbe = planner.ProbeHealth
+	options.Conforma = conforma.New(planner.ReadTaskStepLog)
 	inspector := images.New(client, plannerConfig.QuayUsername, plannerConfig.QuayPassword)
 	limits.PinningWriter = github.NewPinningWriter()
 	dispatcher := dispatch.New(gh, planner, github.NewWriter(gh, log), limits)

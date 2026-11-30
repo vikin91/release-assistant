@@ -1,69 +1,51 @@
-package konflux
+// Package conforma reads developer policy results for verified image digests.
+package conforma
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"io"
-	"net"
-	"net/http"
 	"net/url"
-	"regexp"
+	"path"
 	"slices"
 	"strings"
 
 	"release-assistant/internal/release"
 )
 
-var conformaRunPath = regexp.MustCompile(`^/ns/([a-z0-9-]{1,63})/pipelinerun/(acs-conforma-dev-[a-z0-9-]{1,100})$`)
+type (
+	// Reader supplies policy findings independently of the primary image scan.
+	Reader interface {
+		ReadConformaReport(context.Context, int64, string, string, string) release.ConformaReport
+	}
 
-// ReadConformaReport reads the developer policy log for an approved tenant and verified registry digest.
-func (a *Adapter) ReadConformaReport(ctx context.Context, appID int64, runURL, imageRepository, digest string) release.ConformaReport {
-	if a.oc == nil || digest == "" {
+	// Client interprets the JSON emitted by the Konflux developer policy task.
+	Client struct {
+		readStepLog func(context.Context, int64, string, string, string) ([]byte, error)
+	}
+)
+
+// New injects access to the report-json step of the policy task.
+func New(readStepLog func(context.Context, int64, string, string, string) ([]byte, error)) *Client {
+	return &Client{readStepLog: readStepLog}
+}
+
+// ReadConformaReport returns a policy report only when its subject matches the image.
+func (c *Client) ReadConformaReport(ctx context.Context, appID int64, runURL, repository, digest string) release.ConformaReport {
+	if digest == "" {
 		return release.ConformaReport{}
 	}
 	location, err := url.Parse(runURL)
-	if err != nil || location.Scheme != "https" || location.User != nil || location.Port() != "" ||
-		location.RawQuery != "" || location.Fragment != "" || !strings.HasPrefix(location.Hostname(), "konflux-ui.apps.") {
+	if err != nil || !strings.HasPrefix(path.Base(location.Path), "acs-conforma-dev-") {
 		return release.ConformaReport{}
 	}
-	path := conformaRunPath.FindStringSubmatch(location.Path)
-	if path == nil {
-		return release.ConformaReport{}
-	}
-	host := "api." + strings.TrimPrefix(location.Hostname(), "konflux-ui.apps.")
-	namespace, run := path[1], path[2]
-	login := a.oc.current.Load()
-	if login == nil || login.host != host || !a.health.lookups.allows(ctx, appID, host, namespace) {
-		return release.ConformaReport{}
-	}
-	if login.port != "" {
-		host = net.JoinHostPort(host, login.port)
-	}
-	var task struct {
-		Status struct{ PodName string }
-	}
-	address := "https://" + host
-	if _, err := a.health.read(ctx, address+"/apis/tekton.dev/v1/namespaces/"+namespace+"/taskruns/"+run+"-verify", login.token, "application/json", &task); err != nil ||
-		task.Status.PodName != run+"-verify-pod" {
-		return release.ConformaReport{}
-	}
-	ctx, cancel := context.WithTimeout(ctx, readTimeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"/api/v1/namespaces/"+namespace+"/pods/"+task.Status.PodName+"/log?container=step-report-json", nil)
+	raw, err := c.readStepLog(ctx, appID, runURL, "verify", "report-json")
 	if err != nil {
 		return release.ConformaReport{}
 	}
-	req.Header.Set("Authorization", "Bearer "+login.token)
-	resp, err := a.health.client.Do(req)
-	if err != nil {
-		return release.ConformaReport{}
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return release.ConformaReport{}
-	}
-	report := parseConformaReport(resp.Body, imageRepository, digest)
+	report := parseConformaReport(bytes.NewReader(raw), repository, digest)
 	if report.Digest != "" {
 		report.RunURL = runURL
 	}

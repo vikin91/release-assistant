@@ -85,7 +85,9 @@ type (
 		ConformaReported bool
 		// ConformaDetails identifies the policy PipelineRun and the GitHub App that reported it.
 		ConformaDetails string
-		AppID           int64
+		// DetailsURL links to the check provider’s own run.
+		DetailsURL string
+		AppID      int64
 	}
 	// Validation separates GitHub check availability from Konflux retry evidence.
 	Validation struct {

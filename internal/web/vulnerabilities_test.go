@@ -247,3 +247,59 @@ func TestVulnerabilityImageShowsOnlyColorPillsUntilExpanded(t *testing.T) {
 		}
 	}
 }
+
+func TestVulnerabilityReviewBranches(t *testing.T) {
+	for name, test := range map[string]struct {
+		head       string
+		images     []release.ImageVulnerabilities
+		want, omit []string
+	}{
+		"verified tip is newest RC": {
+			head: "rc", want: []string{"Tip of the branch"}, omit: []string{"<strong>Branch tip</strong>"},
+		},
+		"new tip is waiting for its scan": {
+			head: "branch", want: []string{"<strong>Branch tip</strong>", "Scans in progress", "Scan pending"},
+			omit:   []string{"Tip of the branch", "Reports unavailable"},
+			images: []release.ImageVulnerabilities{{Image: "release-main", Status: "Pending"}},
+		},
+		"partial primary scans and Conforma results": {
+			head: "branch",
+			want: []string{"Some reports unavailable", "Scan report unavailable", "CVE-roxctl</td>", "CVE-2026-1234 <small", "Conforma only", "Unknown · CVSS unavailable"},
+			omit: []string{"Tip of the branch", "Scans in progress", "roxctl only"},
+			images: []release.ImageVulnerabilities{
+				{Image: "release-main", Status: "Available", Findings: []release.Vulnerability{
+					{ID: "CVE-roxctl", Severity: "Important", Fixed: "2"},
+				}},
+				{Image: "release-operator", Status: "Unavailable", ConformaReport: release.ConformaReport{
+					Digest: "sha256:operator",
+					Findings: []release.ConformaFinding{
+						{ID: "CVE-2026-1234", Rule: "cve.cve_warnings", Message: "CVE-2026-1234 vulnerability of high security level"},
+					},
+				}},
+			},
+		},
+		"unverified branch head": {
+			omit: []string{"Tip of the branch", "<strong>Branch tip</strong>"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := workflowStatusSnapshot()
+			rc := snapshot.Candidate()
+			snapshot.VulnerabilityBranchSHA = test.head
+			snapshot.RCVulnerabilities = []release.RCVulnerabilities{{Target: rc.Target, SHA: "rc"}}
+			snapshot.BranchVulnerabilities = release.RCVulnerabilities{SHA: "branch", Images: test.images}
+			body := newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t)
+			section := between(t, body, `id="rc-vulnerabilities"`, "</section>")
+			for _, label := range test.want {
+				if !strings.Contains(section, label) {
+					t.Errorf("review is missing %q", label)
+				}
+			}
+			for _, label := range test.omit {
+				if strings.Contains(section, label) {
+					t.Errorf("review unexpectedly contains %q", label)
+				}
+			}
+		})
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"release-assistant/internal/apilog"
+	"release-assistant/internal/conforma"
 	"release-assistant/internal/dispatch"
 	"release-assistant/internal/githubread"
 	"release-assistant/internal/konflux"
@@ -28,6 +29,8 @@ type (
 		CIPlanner                            RetryPlanner
 		// KonfluxProbe reads service health independently of tracked release builds.
 		KonfluxProbe func(context.Context) konflux.Health
+		// Conforma provides optional developer policy findings alongside image scans.
+		Conforma conforma.Reader
 		// ReleaseState persists the user's PR, tag, and pinning choices across sessions.
 		ReleaseState *ReleaseState
 		// PinningPROverride indicates that the initial pinning PR was explicitly supplied.
@@ -44,16 +47,20 @@ type (
 	}
 	// Snapshot is a copied display state; service credentials are never included.
 	Snapshot struct {
-		RefreshIntervals            RefreshIntervals
-		StartupSourceReadLimit      int
-		TagChoiceLimit              int
-		Config                      release.Config
-		Choices                     release.Choices
-		Repositories                []release.Repository
-		Inventory                   release.Inventory
-		Plans                       []release.Plan
-		ManualRetries               []release.ManualRetryReport
-		RCVulnerabilities           []release.RCVulnerabilities
+		RefreshIntervals       RefreshIntervals
+		StartupSourceReadLimit int
+		TagChoiceLimit         int
+		Config                 release.Config
+		Choices                release.Choices
+		Repositories           []release.Repository
+		Inventory              release.Inventory
+		Plans                  []release.Plan
+		ManualRetries          []release.ManualRetryReport
+		RCVulnerabilities      []release.RCVulnerabilities
+		// VulnerabilityBranchSHA is the verified branch commit used by the review.
+		VulnerabilityBranchSHA string
+		// BranchVulnerabilities holds scan evidence for the current untagged tip.
+		BranchVulnerabilities       release.RCVulnerabilities
 		RCVulnerabilityRetryAt      time.Time
 		PRRetryChecks               map[release.Target]PRRetryCheck
 		RetestQueue                 []RetestItem
@@ -179,10 +186,11 @@ type (
 		pendingPinningPR int
 		resumedAt        time.Time
 
-		componentTagHistory map[string]componentTagHistory
-		componentTagNames   map[string]ComponentTagNames
-		componentTagActions map[string]componentTagAction
-		rcVulnerabilities   map[release.Target]release.RCVulnerabilities
+		componentTagHistory   map[string]componentTagHistory
+		componentTagNames     map[string]ComponentTagNames
+		componentTagActions   map[string]componentTagAction
+		rcVulnerabilities     map[release.Target]release.RCVulnerabilities
+		branchVulnerabilities release.RCVulnerabilities
 
 		creatingPinningPR bool
 		createdPinningPR  dispatch.PinningReceipt
@@ -704,6 +712,12 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 		Monitoring: active, Interactive: true, PRRetryChecks: make(map[release.Target]PRRetryCheck, len(work.prRetryChecks)),
 	}
 	x.RCVulnerabilities = work.vulnerabilityReviews()
+	branch := work.repos["acs"]
+	x.VulnerabilityBranchSHA = vulnerabilityBranchSHA(branch)
+	if x.VulnerabilityBranchSHA != "" && x.VulnerabilityBranchSHA != branch.Candidate.SHA &&
+		work.branchVulnerabilities.SHA == x.VulnerabilityBranchSHA {
+		x.BranchVulnerabilities = cloneVulnerabilityReview(work.branchVulnerabilities)
+	}
 	if active {
 		if s.rcReady() && slices.ContainsFunc(x.RCVulnerabilities, func(review release.RCVulnerabilities) bool {
 			return review.Problem != ""

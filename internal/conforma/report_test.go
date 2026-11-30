@@ -1,4 +1,4 @@
-package konflux
+package conforma
 
 import (
 	"strings"

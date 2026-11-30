@@ -16,6 +16,8 @@ type (
 		HoldSummary          holdCVESummary
 		Available, Scheduled int
 		Pending, Hold, Open  bool
+		Branch, AtTip        bool
+		CommitURL            string
 	}
 
 	holdCVESummary struct {
@@ -123,38 +125,56 @@ func (p pageModel) vulnerabilityStatus() tabStatus {
 	return tabStatus{State: tabNeedsAttention, Reason: reason, Count: count}
 }
 
-// VulnerabilityReviews prepares current and previous results for a shared UI.
+// VulnerabilityReviews prepares tagged and branch-tip evidence for the same disclosure.
 func (p pageModel) VulnerabilityReviews() []vulnerabilityReview {
 	var reviews []vulnerabilityReview
 	for i, rc := range p.Snapshot.RCVulnerabilities {
-		review := vulnerabilityReview{RCVulnerabilities: rc, Open: i == 0 || !p.Snapshot.RCVulnerabilities[0].Complete()}
-		for _, image := range rc.Images {
-			row := reviewImageFindings(image)
-			review.Hold = review.Hold || row.MeetsHold
-			review.Pending = review.Pending || image.Status == "Pending"
-			if image.Status != "Not scheduled" {
-				review.Scheduled++
-			}
-			if image.Status == "Available" {
-				review.Available++
-			}
-			review.Images = append(review.Images, row)
-		}
-		slices.SortStableFunc(review.Images, func(a, b imageReview) int {
-			if a.MeetsHold == b.MeetsHold {
-				return 0
-			}
-			if a.MeetsHold {
-				return -1
-			}
-			return 1
-		})
+		review := formatVulnerabilityReview(rc, false)
+		review.Open = i == 0 || !p.Snapshot.RCVulnerabilities[0].Complete()
+		review.AtTip = i == 0 && rc.SHA != "" && rc.SHA == p.Snapshot.VulnerabilityBranchSHA
 		if i == 0 {
 			review.HoldSummary = summarizeHoldCVEs(review.Images)
 		}
 		reviews = append(reviews, review)
 	}
+	if len(reviews) > 0 && p.Snapshot.VulnerabilityBranchSHA != "" && !reviews[0].AtTip {
+		head := p.Snapshot.VulnerabilityBranchSHA
+		tip := p.Snapshot.BranchVulnerabilities
+		if tip.SHA != head {
+			tip = release.RCVulnerabilities{SHA: head, Status: "Waiting for Konflux to check the branch tip."}
+		}
+		review := formatVulnerabilityReview(tip, true)
+		review.CommitURL = fmt.Sprintf("https://github.com/%s/commit/%s", reviews[0].Target.Repo, head)
+		reviews = append(reviews, review)
+	}
 	return reviews
+}
+
+func formatVulnerabilityReview(evidence release.RCVulnerabilities, branch bool) vulnerabilityReview {
+	review := vulnerabilityReview{RCVulnerabilities: evidence, Branch: branch}
+	review.Pending = branch && len(evidence.Images) == 0 && evidence.Problem == ""
+	for _, image := range evidence.Images {
+		row := reviewImageFindings(image, branch)
+		review.Hold = review.Hold || row.MeetsHold
+		review.Pending = review.Pending || image.Status == "Pending"
+		if image.Status != "Not scheduled" {
+			review.Scheduled++
+		}
+		if image.Status == "Available" {
+			review.Available++
+		}
+		review.Images = append(review.Images, row)
+	}
+	slices.SortStableFunc(review.Images, func(a, b imageReview) int {
+		if a.MeetsHold == b.MeetsHold {
+			return 0
+		}
+		if a.MeetsHold {
+			return -1
+		}
+		return 1
+	})
+	return review
 }
 
 func summarizeHoldCVEs(images []imageReview) holdCVESummary {
@@ -299,7 +319,7 @@ func groupFinding(finding release.Vulnerability) findingGroup {
 	}
 }
 
-func reviewImageFindings(image release.ImageVulnerabilities) imageReview {
+func reviewImageFindings(image release.ImageVulnerabilities, branch bool) imageReview {
 	row := imageReview{ImageVulnerabilities: image}
 	var counts [findingGroupCount]findingCounts
 	var importantRows []imageFinding
@@ -312,7 +332,7 @@ func reviewImageFindings(image release.ImageVulnerabilities) imageReview {
 
 		meetsHold := finding.SuggestsHold()
 		row.MeetsHold = row.MeetsHold || meetsHold
-		if group != criticalFindings && group != fixableImportantAbove {
+		if group != criticalFindings && group != fixableImportantAbove && (!branch || group != importantUnscored) {
 			continue
 		}
 		reason := "No · no known fix"
@@ -321,6 +341,8 @@ func reviewImageFindings(image release.ImageVulnerabilities) imageReview {
 			reason = "Yes · fixable Critical"
 		case meetsHold:
 			reason = "Yes · fixable Important above " + release.ImportantHoldCVSSLabel()
+		case group == importantUnscored && finding.HasFix():
+			reason = "Unknown · CVSS unavailable"
 		case finding.HasFix():
 			reason = "No · outside the internal hold criteria"
 		}
