@@ -1,8 +1,28 @@
 # ACS release assistant
 
-The ACS release assistant is a local browser app for preparing ACS patch releases, with one release monitored at a time. It tracks component and ACS pull requests (PRs), component tags and images, the component versions pinned on the ACS branch, and the latest release candidate (RC) for the patch.
+Release Assistant is a local browser app that shows what’s ready and what
+needs attention as you prepare an ACS patch release. It reads GitHub, Quay,
+and Konflux, monitors one release at a time, and starts in read-only mode.
 
-It reads GitHub, Quay, and Konflux to suggest what to do next. You merge PRs, publish tags, and start releases in the upstream tools. The assistant starts in read-only mode. Its only optional write is a Konflux retry comment.
+## What you can do
+
+1. **Track release PRs.** See which component and ACS backports are waiting on checks or merges.
+2. **Verify component releases and pins.** Check tags against their release branches, confirm images are published, and compare the selected versions with the ACS branch. With writes enabled, review and create a pinning PR.
+3. **Check the release candidate.** See commits that landed after the latest RC and verify its checks and images. Review Konflux vulnerability findings and copy a CVE summary.
+4. **Triage failed checks in one queue.** Review eligible Konflux, GitHub Actions, and Prow retries and see what blocks them. Copy manual retry commands or enable posting for Konflux retry comments.
+
+The screenshots show a sample release.
+
+![ACS release candidate dashboard showing missing images and their build status](screenshots/release-candidate.png)
+
+<details>
+<summary>See the Retest Queue and vulnerability review</summary>
+
+![Retest Queue showing an eligible Konflux retry and why Send is disabled in read-only mode](screenshots/retest-queue.png)
+
+![Vulnerability review showing a finding that meets the hold criteria and a copyable CVE summary](screenshots/vulnerability-review.png)
+
+</details>
 
 ## Quick start
 
