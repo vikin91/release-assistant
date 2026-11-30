@@ -23,8 +23,10 @@ type (
 	ImageVulnerabilities struct {
 		Image, Status, ScanURL, ConformaURL, ConformaStatus string
 		ArtifactID                                          int64
-		// ImageDigest binds branch scan results to the snapshot image.
-		ImageDigest      string
+		// ImageDigest binds branch scan results to the verified Konflux image.
+		ImageDigest string
+		// BuildCheckID binds pre-snapshot evidence to the exact successful build attempt.
+		BuildCheckID     int64 `json:",omitempty"`
 		ConformaReported bool
 		ConformaDetails  string
 		ConformaAppID    int64

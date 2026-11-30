@@ -59,3 +59,22 @@ func TestReadKonfluxScanChecksSubjectAndReportDigest(t *testing.T) {
 		})
 	}
 }
+
+func TestVerifyKonfluxImageDigestReadsOnlyVerifiedManifest(t *testing.T) {
+	const repository = "quay.io/rhacs-eng/release-main"
+	layer := "sha256:" + strings.Repeat("b", 64)
+	image := `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":"` + layer + `","size":1},"layers":[]}`
+	digest := fmt.Sprintf("sha256:%x", sha256.Sum256([]byte(image)))
+	registry := New(&http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		if !strings.HasPrefix(request.URL.Path, "/v2/rhacs-eng/release-main/manifests/") {
+			t.Fatalf("unexpected request during manifest verification: %s", request.URL)
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(image)), Request: request}, nil
+	})}, "", "")
+	if err := registry.VerifyKonfluxImageDigest(t.Context(), repository+"@"+digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := registry.VerifyKonfluxImageDigest(t.Context(), repository+"@"+layer); err == nil {
+		t.Fatal("digest mismatch must fail verification")
+	}
+}

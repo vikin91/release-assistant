@@ -20,6 +20,12 @@ type (
 	branchSnapshotReader interface {
 		ReadBranchSnapshot(context.Context, release.Source, string, release.ValidationCheck) (konflux.BranchSnapshot, error)
 	}
+	branchImageDigestReader interface {
+		ReadBranchImageDigest(context.Context, release.Source, string, release.ValidationCheck, string) (string, error)
+	}
+	konfluxImageDigestVerifier interface {
+		VerifyKonfluxImageDigest(context.Context, string) error
+	}
 	konfluxScanReader interface {
 		ReadKonfluxScan(context.Context, string) ([]release.Vulnerability, error)
 	}
@@ -83,12 +89,13 @@ func (s *Session) refreshBranchVulnerabilities(ctx context.Context, generation, 
 		return err
 	}
 	if snapshot.Pending {
-		review.Status = "Waiting for Konflux to publish the branch tip images and scan reports."
+		review.Status = "Waiting for Konflux to publish the complete branch tip image snapshot."
 	}
 	major, minor, _, _ := release.Version(version)
 	line := fmt.Sprintf("%d-%d", major, minor)
 	expected := images.ExpectedRCImages(major, repo.Candidate.Target.Tag)
 	repositories := make(map[string]string)
+	builds := make(map[string]release.ValidationCheck)
 	for _, image := range expected {
 		repository, _, _ := strings.Cut(image.Reference, ":")
 		if image.Family != "konflux" || !strings.HasPrefix(repository, "quay.io/rhacs-eng/release-") {
@@ -110,6 +117,12 @@ func (s *Session) refreshBranchVulnerabilities(ctx context.Context, generation, 
 				row.ConformaStatus = "pending"
 			}
 		}
+		if snapshot.Pending && row.ConformaDetails != "" && row.ConformaStatus != "pending" {
+			check, found := latestVulnerabilityCheck(checks, "Red Hat Konflux / "+image.BuildJob)
+			if found && check.Status == "completed" && check.Conclusion == "success" {
+				builds[row.Image] = check
+			}
+		}
 		if image.Name == "operator-bundle" {
 			row.Status = "Not scheduled"
 		}
@@ -118,7 +131,7 @@ func (s *Session) refreshBranchVulnerabilities(ctx context.Context, generation, 
 	}
 	slices.SortFunc(review.Images, func(a, b release.ImageVulnerabilities) int { return strings.Compare(a.Image, b.Image) })
 	if snapshot.Pending {
-		observe(review)
+		s.refreshPendingBranchConforma(ctx, repo.Source, review, prior.Images, repositories, builds, observe)
 		return nil
 	}
 
@@ -175,14 +188,82 @@ func (s *Session) refreshBranchVulnerabilities(ctx context.Context, generation, 
 				continue
 			}
 			work.Go(func() {
-				row.ConformaReport = reader.ReadConformaReport(ctx, row.ConformaAppID, row.ConformaDetails, repositories[row.Image], row.ImageDigest)
-				row.ConformaReported = row.ConformaReported || row.ConformaReport.Digest == row.ImageDigest
+				report := reader.ReadConformaReport(ctx, row.ConformaAppID, row.ConformaDetails, repositories[row.Image], row.ImageDigest)
+				if report.Digest == row.ImageDigest {
+					row.ConformaReport, row.ConformaReported = report, true
+				}
 			})
 		}
 		work.Wait()
 		observe(review)
 	}
 	return nil
+}
+
+func (s *Session) refreshPendingBranchConforma(
+	ctx context.Context,
+	source release.Source,
+	review release.RCVulnerabilities,
+	prior []release.ImageVulnerabilities,
+	repositories map[string]string,
+	builds map[string]release.ValidationCheck,
+	observe func(release.RCVulnerabilities),
+) {
+	reader := s.options.Conforma
+	buildReader, canRead := s.planner.(branchImageDigestReader)
+	verifier, canVerify := s.images.(konfluxImageDigestVerifier)
+	if reader == nil || !canRead || !canVerify || len(builds) == 0 {
+		observe(review)
+		return
+	}
+
+	type update struct {
+		index int
+		image release.ImageVulnerabilities
+	}
+	updates := make(chan update, len(builds))
+	sha := review.SHA
+	started := 0
+	for i, row := range review.Images {
+		check, ok := builds[row.Image]
+		if !ok {
+			continue
+		}
+		if j := slices.IndexFunc(prior, func(old release.ImageVulnerabilities) bool {
+			return old.Image == row.Image && old.BuildCheckID == check.ID && old.ImageDigest != "" &&
+				old.ConformaReport.Digest == old.ImageDigest && old.ConformaReport.RunURL == row.ConformaDetails
+		}); j >= 0 {
+			row.BuildCheckID, row.ImageDigest = check.ID, prior[j].ImageDigest
+			row.ConformaReport, row.ConformaReported = prior[j].ConformaReport, true
+			review.Images[i] = row
+			continue
+		}
+
+		repository := repositories[row.Image]
+		started++
+		go func() {
+			digest, err := buildReader.ReadBranchImageDigest(ctx, source, sha, check, repository)
+			if err == nil && digest != "" && verifier.VerifyKonfluxImageDigest(ctx, repository+"@"+digest) == nil {
+				report := reader.ReadConformaReport(ctx, row.ConformaAppID, row.ConformaDetails, repository, digest)
+				if report.Digest == digest {
+					row.BuildCheckID, row.ImageDigest = check.ID, digest
+					row.ConformaReport, row.ConformaReported = report, true
+				}
+			}
+			updates <- update{index: i, image: row}
+		}()
+	}
+
+	observe(review)
+	for range started {
+		result := <-updates
+		if result.image.ImageDigest == "" {
+			continue
+		}
+		review.Images = slices.Clone(review.Images)
+		review.Images[result.index] = result.image
+		observe(review)
+	}
 }
 
 func readBranchSnapshot(ctx context.Context, reader branchSnapshotReader, source release.Source, sha string, checks []release.ValidationCheck) (konflux.BranchSnapshot, string, error) {

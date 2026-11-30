@@ -22,6 +22,7 @@ const maxPolicyLog = 8 << 20
 var (
 	runPathPattern      = regexp.MustCompile(`^/ns/([a-z0-9-]{1,63})/pipelinerun/([a-z0-9-]{1,120})$`)
 	resourceNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,252}$`)
+	imageDigestPattern  = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 )
 
 type (
@@ -35,6 +36,14 @@ type (
 		Name, Namespace string
 		Annotations     map[string]string
 		Labels          map[string]string
+	}
+
+	branchPushRun struct {
+		Metadata runMetadata
+		Status   struct {
+			Results    []struct{ Name, Value string }
+			Conditions []struct{ Type, Status string }
+		}
 	}
 
 	// BranchSnapshot carries the image digests selected by the exact branch push.
@@ -102,18 +111,11 @@ func (a runAccess) archived(ctx context.Context, kind, filter string) ([]byte, s
 	return record.Data.Value, strings.Replace(record.Name, "/records/", "/logs/", 1), nil
 }
 
-// ReadBranchSnapshot verifies the snapshot creator against the GitHub check and branch push.
-func (a *Adapter) ReadBranchSnapshot(ctx context.Context, source release.Source, sha string, check release.ValidationCheck) (BranchSnapshot, error) {
+func (a *Adapter) readBranchPushRun(ctx context.Context, source release.Source, sha string, check release.ValidationCheck) (runAccess, branchPushRun, error) {
+	var run branchPushRun
 	access, err := a.openRun(ctx, check.AppID, check.DetailsURL)
 	if err != nil {
-		return BranchSnapshot{}, err
-	}
-	var run struct {
-		Metadata runMetadata
-		Status   struct {
-			Results    []struct{ Name, Value string }
-			Conditions []struct{ Type, Status string }
-		}
+		return access, run, err
 	}
 	code, err := access.live(ctx, "/apis/tekton.dev/v1", "pipelineruns/"+access.run, &run)
 	if code == http.StatusNotFound {
@@ -124,7 +126,7 @@ func (a *Adapter) ReadBranchSnapshot(ctx context.Context, source release.Source,
 		}
 	}
 	if err != nil {
-		return BranchSnapshot{}, fmt.Errorf("read Konflux snapshot run: %w", err)
+		return access, run, fmt.Errorf("read Konflux PipelineRun: %w", err)
 	}
 	const pac = "pipelinesascode.tekton.dev/"
 	annotations := run.Metadata.Annotations
@@ -134,15 +136,62 @@ func (a *Adapter) ReadBranchSnapshot(ctx context.Context, source release.Source,
 		annotations[pac+"event-type"] != "push" || strings.TrimPrefix(ref, "refs/heads/") != source.Branch ||
 		strings.TrimSuffix(annotations[pac+"repo-url"], ".git") != repository || annotations[pac+"sha"] != sha ||
 		check.ID <= 0 || annotations[pac+"check-run-id"] != strconv.FormatInt(check.ID, 10) {
-		return BranchSnapshot{}, errors.New("snapshot run does not match the release branch push")
+		return access, run, errors.New("PipelineRun does not match the release branch push")
 	}
-	var outcome string
-	for _, condition := range run.Status.Conditions {
+	return access, run, nil
+}
+
+func (r branchPushRun) outcome() string {
+	for _, condition := range r.Status.Conditions {
 		if condition.Type == "Succeeded" {
-			outcome = condition.Status
-			break
+			return condition.Status
 		}
 	}
+	return ""
+}
+
+// ReadBranchImageDigest requires a successful branch push that published the expected image.
+func (a *Adapter) ReadBranchImageDigest(ctx context.Context, source release.Source, sha string, check release.ValidationCheck, repository string) (string, error) {
+	_, run, err := a.readBranchPushRun(ctx, source, sha, check)
+	if err != nil {
+		return "", err
+	}
+	if run.outcome() != "True" {
+		return "", errors.New("image build did not complete successfully")
+	}
+	urlResult, digestResult := "IMAGE_URL", "IMAGE_DIGEST"
+	if strings.HasPrefix(check.Name, "Red Hat Konflux / retag-") {
+		urlResult, digestResult = "RESULTING_URL", "RESULTING_DIGEST"
+	}
+	var imageURL, digest string
+	for _, result := range run.Status.Results {
+		switch result.Name {
+		case urlResult:
+			if imageURL != "" {
+				return "", errors.New("image build published multiple output URLs")
+			}
+			imageURL = result.Value
+		case digestResult:
+			if digest != "" {
+				return "", errors.New("image build published multiple output digests")
+			}
+			digest = result.Value
+		}
+	}
+	tag, tagged := strings.CutPrefix(imageURL, repository+":")
+	if !imageDigestPattern.MatchString(digest) || imageURL != repository+"@"+digest && (!tagged || tag == "" || strings.ContainsAny(tag, ":@/")) {
+		return "", errors.New("image build did not publish the expected image and digest")
+	}
+	return digest, nil
+}
+
+// ReadBranchSnapshot verifies the snapshot creator against the GitHub check and branch push.
+func (a *Adapter) ReadBranchSnapshot(ctx context.Context, source release.Source, sha string, check release.ValidationCheck) (BranchSnapshot, error) {
+	access, run, err := a.readBranchPushRun(ctx, source, sha, check)
+	if err != nil {
+		return BranchSnapshot{}, err
+	}
+	outcome := run.outcome()
 	if outcome == "Unknown" || outcome == "" && (check.Status == "queued" || check.Status == "in_progress") {
 		return BranchSnapshot{Pending: true}, nil
 	}

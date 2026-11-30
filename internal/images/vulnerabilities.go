@@ -20,24 +20,34 @@ const (
 	maxRoxReport  = 8 << 20
 )
 
-// ReadKonfluxScan reads the roxctl reports attached to each architecture of an immutable image.
-func (i *Inspector) ReadKonfluxScan(ctx context.Context, reference string) ([]release.Vulnerability, error) {
-	repository, digest, valid := splitReference(reference)
-	if !valid || !strings.HasPrefix(reference, konfluxRepositoryPrefix) || !digestPattern.MatchString(digest) {
-		return nil, errors.New("invalid Konflux scan image digest")
-	}
+type konfluxScanImage struct {
+	manifest                    imageManifest
+	base, digest, authorization string
+}
+
+// VerifyKonfluxImageDigest confirms the registry returned the manifest for the expected digest.
+func (i *Inspector) VerifyKonfluxImageDigest(ctx context.Context, reference string) error {
 	c := i.registry
 	select {
 	case c.probes <- struct{}{}:
 		defer func() { <-c.probes }()
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return ctx.Err()
+	}
+	_, err := c.readKonfluxScanImage(ctx, reference)
+	return err
+}
+
+func (c *registryClient) readKonfluxScanImage(ctx context.Context, reference string) (konfluxScanImage, error) {
+	repository, digest, valid := splitReference(reference)
+	if !valid || !strings.HasPrefix(reference, konfluxRepositoryPrefix) || !digestPattern.MatchString(digest) {
+		return konfluxScanImage{}, errors.New("invalid Konflux scan image digest")
 	}
 	base := c.baseURL + "/v2/" + repository
 	address := base + "/manifests/" + digest
 	response, err := c.request(ctx, address, "", manifestAccept)
 	if err != nil {
-		return nil, err
+		return konfluxScanImage{}, err
 	}
 	authorization := ""
 	if response.StatusCode == http.StatusUnauthorized {
@@ -45,23 +55,40 @@ func (i *Inspector) ReadKonfluxScan(ctx context.Context, reference string) ([]re
 		_ = response.Body.Close()
 		token, err := c.registryToken(ctx, challenge, repository, false)
 		if err != nil {
-			return nil, err
+			return konfluxScanImage{}, err
 		}
 		authorization = "Bearer " + token
 		response, err = c.request(ctx, address, authorization, manifestAccept)
 		if err != nil {
-			return nil, err
+			return konfluxScanImage{}, err
 		}
 	}
 	raw, err := readScanContent(response, digest, maxRegistryBody)
 	if err != nil {
-		return nil, err
+		return konfluxScanImage{}, err
 	}
 	var image imageManifest
 	if json.Unmarshal(raw, &image) != nil || !validManifest(image) {
-		return nil, errors.New("invalid Konflux image manifest")
+		return konfluxScanImage{}, errors.New("invalid Konflux image manifest")
 	}
-	subjects := []string{digest}
+	return konfluxScanImage{manifest: image, base: base, digest: digest, authorization: authorization}, nil
+}
+
+// ReadKonfluxScan reads the roxctl reports attached to each architecture of an immutable image.
+func (i *Inspector) ReadKonfluxScan(ctx context.Context, reference string) ([]release.Vulnerability, error) {
+	c := i.registry
+	select {
+	case c.probes <- struct{}{}:
+		defer func() { <-c.probes }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	scan, err := c.readKonfluxScanImage(ctx, reference)
+	if err != nil {
+		return nil, err
+	}
+	image := scan.manifest
+	subjects := []string{scan.digest}
 	if len(image.Manifests) > 0 {
 		subjects = subjects[:0]
 		for _, manifest := range image.Manifests {
@@ -81,7 +108,7 @@ func (i *Inspector) ReadKonfluxScan(ctx context.Context, reference string) ([]re
 	var issues []error
 	seen := make(map[release.Vulnerability]struct{})
 	for _, subject := range subjects {
-		report, err := c.readRoxArtifact(ctx, base, authorization, subject)
+		report, err := c.readRoxArtifact(ctx, scan.base, scan.authorization, subject)
 		if err != nil {
 			issues = append(issues, err)
 			continue
