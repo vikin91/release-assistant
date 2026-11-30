@@ -56,13 +56,11 @@ func (s *Session) checkPRRetries(ctx context.Context, a Action) error {
 	ctx, cancel := context.WithTimeout(ctx, s.options.Timeout)
 	defer cancel()
 	if reader, ok := s.discovery.(PRReader); ok {
-		prCtx := githubread.WithPriority(ctx, githubread.PRs, source.Repo)
-		prCtx = githubread.WithWork(prCtx, source.Repo, "On-demand PR status")
-		pr, err := reader.ReadPR(prCtx, a.Target)
+		pr, err := readPRStatus(ctx, reader, a.Target)
 		if canceled(ctx) {
 			return ctx.Err()
 		}
-		if err == nil && pr.Target == a.Target && pr.Evidence.Fresh() {
+		if err == nil {
 			s.mu.Lock()
 			_, allowed := s.retryCheckSource(a)
 			if allowed {

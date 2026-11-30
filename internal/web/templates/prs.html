@@ -81,7 +81,7 @@
               </div>
               {{if eq .Choice "included"}}{{template "pr-list-checks" $row.Checks}}{{template "historical-evidence" .PR.CheckResultsEvidence}}{{if not .PR.CheckResultsEvidence.Historical}}{{template "historical-evidence" .PR.ChecksEvidence}}{{end}}{{end}}
             </div>
-            {{if and (not $confirmedPinning) (not .PR.Evidence.Historical)}}<div class="control-row">
+            {{if not $confirmedPinning}}<div class="control-row">
               {{if and (not $component) .PR.Evidence.Fresh .PR.SHA (eq .PR.State "open") (eq .PR.Base $.Snapshot.Config.Branch)}}
               <form method="post" action="/action#{{$.PRSection}}" class="inline-form">
                 <input type="hidden" name="kind" value="use-pinning-pr"><input type="hidden" name="tab" value="{{$.Tab}}">

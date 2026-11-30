@@ -326,6 +326,9 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 	if a.Kind == "check-pr-retries" {
 		return s.checkPRRetries(ctx, a)
 	}
+	if a.Kind == "refresh-pr" {
+		return s.refreshPR(ctx, a)
+	}
 	s.mu.Lock()
 	if a.Kind != "configure" && a.Generation != s.generation {
 		s.mu.Unlock()
@@ -422,7 +425,9 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 				return fmt.Errorf("the confirmed pinning PR is always included")
 			}
 			if s.choices.PRs[a.Target] != release.Ignored && !s.hasTarget(a.Target) {
-				return fmt.Errorf("unknown target")
+				if _, pr := s.displayedPR(a.Target); pr.Target != a.Target {
+					return fmt.Errorf("unknown target")
+				}
 			}
 			targets = map[release.Target]string{a.Target: a.SHA}
 		} else {
@@ -1100,6 +1105,13 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 				p.CheckResultsEvidence.Known = false
 			}
 			r.PRs = append(r.PRs, p)
+		}
+		if request.Reads(ReadPRs) {
+			for _, pr := range r.PRs {
+				if pr.Evidence.Fresh() || pr.Evidence.Error != "" {
+					s.recordReadResult(pr.Target, "pr-refresh", pr.Evidence.Error, consoleRevision(pr.Target, pr.SHA))
+				}
+			}
 		}
 		if request.Reads(ReadPreviousPins) && source.Name == "acs" {
 			s.recordReadResult(release.Target{Repo: source.Repo}, "previous-pins", r.PreviousPins.Evidence.Error, "component versions from the previous ACS release")

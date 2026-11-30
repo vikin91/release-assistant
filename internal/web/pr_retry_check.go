@@ -17,6 +17,7 @@ type prRetryStatus struct {
 	Anchor             string
 	Comments, Commands string
 	Queueable          bool
+	RefreshPR, Checks  bool
 }
 
 func prRetryAnchor(target release.Target) string {
@@ -35,13 +36,22 @@ func formatCheckAge(at time.Time) string {
 	}
 }
 
-// PRRetryStatus shows queued commands and the latest provider observations for an included PR.
+// PRRetryStatus shows PR refresh actions and provider observations for included PRs.
 func (p pageModel) PRRetryStatus(pr release.PR, branch string) *prRetryStatus {
-	if p.Snapshot.Choices.PRs[pr.Target] != release.Included || pr.State != "open" ||
-		pr.Merged || pr.Base != branch || pr.SHA == "" {
+	if pr.SHA == "" || pr.Merged || pr.Base != branch {
 		return nil
 	}
-	status := prRetryStatus{Page: p, PR: pr, Anchor: prRetryAnchor(pr.Target)}
+	status := prRetryStatus{
+		Page: p, PR: pr, Anchor: prRetryAnchor(pr.Target),
+		RefreshPR: !pr.Evidence.Fresh() && pr.Evidence.Error != "",
+		Checks:    p.Snapshot.Choices.PRs[pr.Target] == release.Included && pr.State == "open",
+	}
+	if !status.Checks {
+		if status.RefreshPR {
+			return &status
+		}
+		return nil
+	}
 	if check := p.Snapshot.PRRetryChecks[pr.Target]; check.SHA == pr.SHA {
 		status.Konflux, status.CI = check.Konflux, check.CI
 	}

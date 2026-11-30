@@ -334,7 +334,7 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 		}
 	case "fetch-tag-names", "verify-recent-tags", "select-fetched-tag":
 		destination += "#component-tags-" + action.Component
-	case "check-pr-retries":
+	case "check-pr-retries", "refresh-pr":
 		destination += "#" + prRetryAnchor(action.Target)
 	case "component-pr-choices":
 		destination += "#" + componentPRSection(action.Component)
@@ -553,9 +553,9 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 		if a.Target.PR < 1 || !a.Target.Valid() || a.SHA == "" {
 			return a, fmt.Errorf("pinning PR selection requires the reviewed PR and SHA")
 		}
-	case "check-pr-retries":
+	case "check-pr-retries", "refresh-pr":
 		if a.Target.PR < 1 || !a.Target.Valid() || a.SHA == "" {
-			return a, fmt.Errorf("retry check requires the displayed PR and SHA")
+			return a, fmt.Errorf("PR refresh requires the displayed PR and SHA")
 		}
 	case "choice":
 		a.Choice = release.Choice(lastFormValue(form, "choice"))

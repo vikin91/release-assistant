@@ -110,6 +110,12 @@ func TestDashboardRestartsInactiveThenRefreshesIndependently(t *testing.T) {
 	if len(s.repos) != 0 || len(s.plans) != 0 || len(s.Snapshot().RetestQueue) != 0 {
 		t.Fatal("restored dashboard populated live retry state")
 	}
+	for _, choice := range []release.Choice{release.Excluded, release.Ignored, release.Included} {
+		apply(t, s, Action{Kind: "choice", ProfileID: id, Target: target, SHA: sha, Choice: choice})
+		if got := s.Snapshot().Choices.PRs[target]; got != choice {
+			t.Fatalf("choice for saved PR = %q, want %q", got, choice)
+		}
+	}
 	if err := s.Apply(t.Context(), Action{Kind: "grant", ProfileID: id, Generation: s.generation,
 		Target: buildTarget, SHA: sha, Enabled: true}); err == nil {
 		t.Fatal("granted permission from display history")

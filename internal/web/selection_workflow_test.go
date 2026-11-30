@@ -232,7 +232,7 @@ func TestPRChoiceControlsSubmitOneExplicitDecisionAndKeepGrantSeparate(t *testin
 		Config: validACS5Config(), Generation: 31, WritesEnabled: true,
 		Choices: release.Choices{PRs: map[release.Target]release.Choice{excluded: release.Excluded}},
 		Repositories: []release.Repository{{Source: release.Source{Name: "fact", Repo: "acme/fact", Branch: "release-3.25"}, PRs: []release.PR{
-			{Target: excluded, SHA: "excluded-head-sha", Title: "Excluded PR", State: "open", Evidence: release.Evidence{Known: true, At: time.Now()}},
+			{Target: excluded, SHA: "excluded-head-sha", Title: "Excluded PR", State: "open", Base: "release-3.25", Evidence: release.Evidence{Known: true, At: time.Now(), Historical: true, Error: "not returned by latest discovery"}},
 			{Target: undecided, SHA: "undecided-head-sha", Title: "Undecided PR", State: "open", Evidence: release.Evidence{Known: true, At: time.Now()}},
 		}}},
 		Authority: []dispatch.View{{Target: excluded, SHA: "excluded-head-sha", Granted: true}},
@@ -244,7 +244,7 @@ func TestPRChoiceControlsSubmitOneExplicitDecisionAndKeepGrantSeparate(t *testin
 		t.Fatal("excluded PR card missing")
 	}
 	forms := renderedFormRE.FindAllString(card, -1)
-	var choiceForm, grantForm string
+	var choiceForm, grantForm, refreshForm string
 	for _, form := range forms {
 		switch formInputValue(t, form, "kind") {
 		case "choice":
@@ -254,6 +254,8 @@ func TestPRChoiceControlsSubmitOneExplicitDecisionAndKeepGrantSeparate(t *testin
 			choiceForm = form
 		case "grant":
 			grantForm = form
+		case "refresh-pr":
+			refreshForm = form
 		}
 	}
 	if choiceForm == "" || grantForm == "" {
@@ -314,6 +316,19 @@ func TestPRChoiceControlsSubmitOneExplicitDecisionAndKeepGrantSeparate(t *testin
 	}
 	if len(application.actions) != 3 {
 		t.Fatalf("choice submissions should not apply grant actions: %+v", application.actions)
+	}
+	if !strings.Contains(refreshForm, "Refresh PR") || !strings.Contains(card, "refresh failed") || !strings.Contains(grantForm, " disabled>") {
+		t.Fatal("historical PR should show a failed refresh, offer a read-only refresh, and disable automatic posting permission")
+	}
+	values := url.Values{}
+	for _, field := range []string{"kind", "tab", "generation", "repo", "pr", "sha"} {
+		values.Set(field, formInputValue(t, refreshForm, field))
+	}
+	if response := b.post(values); response.Code != 303 {
+		t.Fatalf("rendered refresh rejected: status=%d body=%s", response.Code, response.Body.String())
+	}
+	if got := application.actions[3]; got.Kind != "refresh-pr" || got.Target != excluded || got.SHA != "excluded-head-sha" {
+		t.Fatalf("refresh action = %+v", got)
 	}
 }
 

@@ -4,12 +4,56 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"testing/synctest"
 
 	"release-assistant/internal/dispatch"
 	"release-assistant/internal/release"
 )
+
+func TestRefreshExcludedPR(t *testing.T) {
+	session, fixture := newFixture()
+	config := configuration()
+	apply(t, session, Action{Kind: "configure", Config: config})
+	source := config.Components[1]
+	target := release.Target{Repo: source.Repo, PR: 42}
+	pr := release.PR{Target: target, SHA: "old-head", Base: source.Branch, State: "open", Evidence: observed()}
+	session.repos[source.Name] = release.Repository{Source: source, PRs: []release.PR{pr}}
+	apply(t, session, Action{Kind: "choice", Target: target, SHA: pr.SHA, Choice: release.Excluded})
+	if err := session.refresh(t.Context(), session.generation, source, true, sourceWork{revision: session.workRevision, scope: ReadPRs}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(session.log.Recent(), func(entry Record) bool {
+		return entry.Target == target && entry.Decision == "pr-refresh-error" && strings.Contains(entry.message, pr.SHA)
+	}) {
+		t.Fatal("missing discovery failure was not logged against the PR and commit")
+	}
+	readErr := errors.New("GitHub HTTP 503")
+	var reads []release.Target
+	session.discovery = prPollReader{fixture: fixture, read: func(got release.Target) (release.PR, error) {
+		reads = append(reads, got)
+		pr.SHA, pr.Evidence = "new-head", observed()
+		return pr, readErr
+	}}
+	action := Action{Kind: "refresh-pr", Generation: session.generation, Target: target, SHA: "old-head"}
+	if err := session.Apply(t.Context(), action); !errors.Is(err, readErr) {
+		t.Fatalf("refresh error = %v, want %v", err, readErr)
+	}
+	if !slices.ContainsFunc(session.log.Recent(), func(entry Record) bool {
+		return entry.Target == target && entry.SHA == action.SHA && entry.Decision == "pr-refresh-error" && entry.Result == readErr.Error()
+	}) {
+		t.Fatal("failed manual refresh was not logged against the PR and commit")
+	}
+	readErr = nil
+	apply(t, session, action)
+	if !slices.Equal(reads, []release.Target{target, target}) || session.choices.PRs[target] != release.Excluded {
+		t.Fatalf("refresh should only read %s and preserve its choice, read %v and got %q", target, reads, session.choices.PRs[target])
+	}
+	if got := session.repos[source.Name].PRs[0]; got.SHA != "new-head" || !got.Evidence.Fresh() {
+		t.Fatalf("refreshed PR = %+v", got)
+	}
+}
 
 func TestCheckPRRetriesUsesBothReadersForIncludedHead(t *testing.T) {
 	for name, scenario := range map[string]struct {
