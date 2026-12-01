@@ -229,7 +229,11 @@ button[aria-pressed=true], .settings-footer button:not([form]):enabled, .button-
 :is(button[aria-pressed=true], .settings-footer button:not([form]), .button-primary, [data-retest-send] button):enabled:hover {
   background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
-.pr-list-source { margin: 0 0 .8rem; overflow-wrap: anywhere; font-size: .9rem; }
+.pr-list-source {
+  display: flex; align-items: center; justify-content: space-between; gap: .75rem;
+  margin: 0 0 .8rem; overflow-wrap: anywhere; font-size: .9rem;
+}
+.pr-list-source form { flex-shrink: 0; margin: 0; }
 .pr-list-source .evidence { margin: .1rem 0 0; }
 .pr-card { margin: .5rem 0; padding: .55rem .7rem; }
 .pr-title { min-width: 0; overflow-wrap: anywhere; }

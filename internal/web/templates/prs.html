@@ -10,39 +10,41 @@
       <summary id="{{.PRSection}}-heading" class="section-summary">{{$name}} PRs
         <span class="pr-list-counts">{{$triage.Open}} open · {{$triage.AwaitingMerge}} awaiting merge{{if $triage.Closed}} · {{$triage.Closed}} included and closed{{end}} · {{$triage.Undecided}} undecided{{if $triage.Merged}} · {{$triage.Merged}} included and merged{{end}}</span>
       </summary>
+    {{$refresh := index .Snapshot.PRListRefreshes $source.Name}}
     <header class="pr-list-source">
-      <div>{{$source.Repo}} · {{if and $source.Repo $source.Branch}}<a aria-describedby="new-tab-description" href="https://github.com/{{$source.Repo}}/commits/{{$source.Branch | urlquery}}" target="_blank" rel="noreferrer">{{$source.Branch}}</a>{{else}}{{$source.Branch}}{{end}}</div>
-      {{if not $repository.PRListEvidence.At.IsZero}}
-        <div class="evidence">
-          {{with $repository.PRListEvidence}}
-            {{if .Fresh}}<span>Open PRs checked {{when .At}}</span>{{else if .Known}}<span>Open PRs last checked {{when .At}}</span>{{end}}
-            {{if .Error}}<span class="error-text">{{.Error}}</span>{{end}}
-          {{end}}
-          {{with url $repository.Evidence.URL}}<a aria-describedby="new-tab-description" href="{{.}}" target="_blank" rel="noreferrer">Branch source</a>{{end}}
-        </div>
-      {{else}}{{with $repository.Evidence}}
-        {{$sourceURL := url .URL}}
-        {{if or (not .At.IsZero) .Error $sourceURL}}
+      <div>
+        <div>{{$source.Repo}} · {{if and $source.Repo $source.Branch}}<a aria-describedby="new-tab-description" href="https://github.com/{{$source.Repo}}/commits/{{$source.Branch | urlquery}}" target="_blank" rel="noreferrer">{{$source.Branch}}</a>{{else}}{{$source.Branch}}{{end}}</div>
+        {{if not $repository.PRListEvidence.At.IsZero}}
           <div class="evidence">
-            {{if not .At.IsZero}}<span>{{if .Fresh}}Head observed{{else if .Known}}Head last observed{{else}}Head unknown as of{{end}} {{when .At}}</span>{{end}}
-            {{if .Error}}<span class="error-text">{{.Error}}</span>{{end}}
-            {{if $sourceURL}}<a aria-describedby="new-tab-description" href="{{$sourceURL}}" target="_blank" rel="noreferrer">Branch source</a>{{end}}
+            {{with $repository.PRListEvidence}}
+              {{if .Fresh}}<span>Open PRs checked {{when .At}}</span>{{else if .Known}}<span>Open PRs last checked {{when .At}}</span>{{end}}
+              {{if .Error}}<span class="error-text">{{.Error}}</span>{{end}}
+            {{end}}
+            {{with url $repository.Evidence.URL}}<a aria-describedby="new-tab-description" href="{{.}}" target="_blank" rel="noreferrer">Branch source</a>{{end}}
           </div>
-        {{end}}
-      {{end}}{{end}}
+        {{else}}{{with $repository.Evidence}}
+          {{$sourceURL := url .URL}}
+          {{if or (not .At.IsZero) .Error $sourceURL}}
+            <div class="evidence">
+              {{if not .At.IsZero}}<span>{{if .Fresh}}Head observed{{else if .Known}}Head last observed{{else}}Head unknown as of{{end}} {{when .At}}</span>{{end}}
+              {{if .Error}}<span class="error-text">{{.Error}}</span>{{end}}
+              {{if $sourceURL}}<a aria-describedby="new-tab-description" href="{{$sourceURL}}" target="_blank" rel="noreferrer">Branch source</a>{{end}}
+            </div>
+          {{end}}
+        {{end}}{{end}}
+      </div>
+      {{if or (eq $source.Name "collector") (eq $source.Name "fact") (eq $source.Name "acs")}}
+        <form method="post" action="/action#{{.PRSection}}">
+          <input type="hidden" name="tab" value="{{.Tab}}">
+          <input type="hidden" name="csrf" value="{{.CSRF}}">
+          <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
+          <input type="hidden" name="kind" value="refresh-prs">
+          <button type="submit"{{if or $refresh.Pending (not .Snapshot.Monitoring)}} disabled{{end}}>Refresh PRs</button>
+        </form>
+      {{end}}
     </header>
-    {{if or (eq $source.Name "collector") (eq $source.Name "fact") (eq $source.Name "acs")}}
-      {{$refresh := index .Snapshot.PRListRefreshes $source.Name}}
-      <form method="post" action="/action#{{.PRSection}}" class="control-row">
-        <input type="hidden" name="tab" value="{{.Tab}}">
-        <input type="hidden" name="csrf" value="{{.CSRF}}">
-        <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
-        <input type="hidden" name="kind" value="refresh-prs">
-        <button type="submit"{{if or $refresh.Pending (not .Snapshot.Monitoring)}} disabled{{end}}>Refresh PRs</button>
-        <span role="status" class="muted">{{if $refresh.Pending}}Refreshing PRs and included checks…{{end}}</span>
-      </form>
-      {{if $refresh.Error}}<p class="error-text" role="status">{{$refresh.Error}}</p>{{end}}
-    {{end}}
+    <div role="status" class="muted">{{if $refresh.Pending}}Refreshing PRs and included checks…{{end}}</div>
+    {{if $refresh.Error}}<p class="error-text" role="status">{{$refresh.Error}}</p>{{end}}
     {{if $triage.PinDiscoveryStatus}}<p>{{$triage.PinDiscoveryStatus}}</p>{{end}}
     <fieldset class="pr-list-filters" data-live-preserve>
       <legend>Filter open and selected PRs</legend>
