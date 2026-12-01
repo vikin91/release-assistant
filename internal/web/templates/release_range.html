@@ -1,0 +1,10 @@
+{{define "release-range-prs"}}
+  <ol class="tag-release-prs">{{range .}}<li><a aria-describedby="new-tab-description" href="{{url .URL}}" target="_blank" rel="noreferrer">#{{.Number}}{{with .Title}} {{.}}{{end}}</a></li>{{end}}</ol>
+{{end}}
+
+{{define "release-range-unassociated-commits"}}
+  {{if .}}
+    <h4>Commits without an associated merged PR</h4>
+    <ol class="tag-release-prs">{{range .}}<li><a aria-describedby="new-tab-description" href="{{url .URL}}" target="_blank" rel="noreferrer">{{or .Subject .SHA}}</a></li>{{end}}</ol>
+  {{end}}
+{{end}}

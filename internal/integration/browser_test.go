@@ -181,6 +181,16 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 	}
 	return repository, nil
 }
+
+func (f *browserFixture) ReadComponentTagRange(_ context.Context, source release.Source, tagSHA, headSHA string) (release.CommitRange, error) {
+	comparison := release.CommitRange{CompareURL: "https://github.com/" + source.Repo + "/compare/" + tagSHA + "..." + headSHA}
+	if source.Name == "fact" && tagSHA == "fact-tag" && headSHA == "fact-next" {
+		comparison.Ahead = 1
+		comparison.PRs = []release.CandidatePR{{Number: 101, Title: "Fixture: release fix", URL: "https://example.com/pr101"}}
+	}
+	return comparison, nil
+}
+
 func (f *browserFixture) PlanRetries(ctx context.Context, target release.Target) (release.RetryPlan, error) {
 	plan, err := f.Plan(ctx, target)
 	return plan.RetryPlan(), err

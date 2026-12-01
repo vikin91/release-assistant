@@ -117,23 +117,15 @@ func (c *Client) compareCandidate(ctx context.Context, req app.DiscoveryRequest,
 	if err := c.get(ctx, endpoint+"?per_page=100&page=1", &comparison); err != nil {
 		return release.Candidate{}, "", err
 	}
-	switch comparison.Status {
-	case "behind", "diverged":
-		return release.Candidate{}, release.No, nil
-	case "ahead":
-		if comparison.Ahead <= 0 {
-			return release.Candidate{}, "", fmt.Errorf("GitHub returned an invalid post-RC commit count")
-		}
-	case "identical":
-		comparison.Ahead = 0
-	default:
-		return release.Candidate{}, "", fmt.Errorf("GitHub returned an unknown tag ancestry status")
+	ahead, belongs, err := comparison.branchAncestry()
+	if belongs != release.Yes {
+		return release.Candidate{}, belongs, err
 	}
 	rc := release.Candidate{
 		Target: release.Target{Repo: src.Repo, Tag: ref.name}, SHA: sha, Number: ref.number,
-		Evidence: release.Evidence{At: time.Now(), Known: true}, Ahead: comparison.Ahead,
+		Evidence: release.Evidence{At: time.Now(), Known: true}, Ahead: ahead,
 		CompareURL: "https://github.com/" + src.Repo + "/compare/" + sha + "..." + head,
-		PRsPending: comparison.Ahead > 0,
+		PRsPending: ahead > 0,
 	}
 	if req.CandidateProgress != nil {
 		req.CandidateProgress(head, rc)

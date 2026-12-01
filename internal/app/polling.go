@@ -128,11 +128,11 @@ func (s *Session) pollJobs(source release.Source) []pollJob {
 	if _, verified := s.tagCheckTarget(repo); verified != "" {
 		jobs = append(jobs, pollJob{kind: pollTagChecks, setting: tagChecks, identity: identity})
 	}
-	if _, ok := s.discovery.(componentTagPRReader); ok {
+	if _, ok := s.discovery.(componentTagRangeReader); ok {
 		span := s.componentTagSpan(repo)
 		history := s.componentTagHistory[source.Name]
 		if span.tag != "" && (history.span != span || history.err != "") {
-			jobs = append(jobs, pollJob{kind: pollComponentTagHistory, setting: AfterTags, identity: identity + ":" + span.previousSHA})
+			jobs = append(jobs, pollJob{kind: pollComponentTagHistory, setting: AfterTags, identity: identity + ":" + span.headSHA})
 		}
 	}
 	if _, ok := s.discovery.(rcVulnerabilityReader); ok && acs && sha != "" {
@@ -266,7 +266,7 @@ var pollReadNames = [...]string{
 	pollTags: "Tag and RC discovery", pollPRs: "PR discovery",
 	pollChecks: "PR status", pollTagChecks: "Tag checks",
 	pollBuilds: "Konflux and build checks", pollImages: "Release images",
-	pollComponentTagHistory:   "Component tag PR history",
+	pollComponentTagHistory:   "Commits after component tag",
 	pollRCVulnerabilities:     "RC vulnerability reports",
 	pollBranchVulnerabilities: "Branch tip vulnerability reports",
 }

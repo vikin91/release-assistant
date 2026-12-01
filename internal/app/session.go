@@ -87,7 +87,7 @@ type (
 		KonfluxHealth *konflux.Health
 		// PendingTags holds saved selections awaiting current GitHub evidence.
 		PendingTags map[string]string
-		// ComponentTagDetails holds tag history and diagnostics by component.
+		// ComponentTagDetails holds selected-tag comparisons and diagnostics by component.
 		ComponentTagDetails map[string]ComponentTagDetails
 		// ComponentTagNames holds the last tag-name reads by component.
 		ComponentTagNames map[string]ComponentTagNames

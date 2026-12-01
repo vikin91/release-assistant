@@ -32,26 +32,46 @@ type (
 	}
 )
 
-// ReadComponentTagPRs finds PRs whose merge commits landed between two component tags.
-func (c *Client) ReadComponentTagPRs(ctx context.Context, src release.Source, previousSHA, selectedSHA string) ([]release.CandidatePR, error) {
-	if previousSHA == selectedSHA {
-		return nil, nil
+// ReadComponentTagRange compares a selected tag commit with the observed branch head and finds merged PRs.
+func (c *Client) ReadComponentTagRange(ctx context.Context, src release.Source, tagSHA, headSHA string) (release.CommitRange, error) {
+	result := release.CommitRange{CompareURL: "https://github.com/" + src.Repo + "/compare/" + tagSHA + "..." + headSHA}
+	if tagSHA == headSHA {
+		return result, nil
 	}
 	cycle := &discoveryCycle{reads: map[string]cachedRead{}, limit: maxCandidateRequests, remaining: maxCandidateRequests}
 	ctx = context.WithValue(ctx, discoveryCycleKey{}, cycle)
-	endpoint := repoPath(src.Repo) + "/compare/" + segment(previousSHA) + "..." + segment(selectedSHA)
+	endpoint := repoPath(src.Repo) + "/compare/" + segment(tagSHA) + "..." + segment(headSHA)
 	var comparison commitRangeComparison
 	if err := c.get(ctx, endpoint+"?per_page=100&page=1", &comparison); err != nil {
-		return nil, err
+		return release.CommitRange{}, err
 	}
-	if comparison.Status != "ahead" || comparison.Ahead <= 0 {
-		return nil, fmt.Errorf("the previous tag is not an ancestor of the selected tag")
-	}
-	associations, err := c.readRangePRs(ctx, src, endpoint, previousSHA, comparison, comparison.Ahead)
+	ahead, belongs, err := comparison.branchAncestry()
 	if err != nil {
-		return nil, err
+		return release.CommitRange{}, err
 	}
-	return associations.prs, nil
+	if belongs != release.Yes {
+		return release.CommitRange{}, fmt.Errorf("the selected tag is not on %s", src.Branch)
+	}
+	result.Ahead = ahead
+	associations, err := c.readRangePRs(ctx, src, endpoint, tagSHA, comparison, ahead)
+	result.PRs, result.CommitsWithoutPR = associations.prs, associations.commitsWithoutPR
+	return result, err
+}
+
+func (comparison commitRangeComparison) branchAncestry() (int, release.Truth, error) {
+	switch comparison.Status {
+	case "ahead":
+		if comparison.Ahead <= 0 {
+			return 0, "", fmt.Errorf("GitHub returned an invalid commit count")
+		}
+		return comparison.Ahead, release.Yes, nil
+	case "identical":
+		return 0, release.Yes, nil
+	case "behind", "diverged":
+		return 0, release.No, nil
+	default:
+		return 0, "", fmt.Errorf("GitHub returned an unknown tag ancestry status")
+	}
 }
 
 func (c *Client) readRangePRs(ctx context.Context, src release.Source, endpoint, baseSHA string, comparison commitRangeComparison, ahead int) (commitRangeAssociations, error) {
@@ -94,7 +114,7 @@ func (c *Client) readRangePRs(ctx context.Context, src release.Source, endpoint,
 				}
 				cache.byCommit[commit.SHA] = prs
 			}
-			if !mergeCommitOnly && len(prs) == 0 {
+			if len(prs) == 0 {
 				subject, _, _ := strings.Cut(commit.Commit.Message, "\n")
 				result.commitsWithoutPR = append(result.commitsWithoutPR, release.CandidateCommit{
 					SHA: commit.SHA, Subject: strings.TrimSpace(subject), URL: "https://github.com/" + src.Repo + "/commit/" + segment(commit.SHA),

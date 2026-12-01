@@ -47,6 +47,13 @@
             </td></tr>
             </tbody>
           </table>
+          {{with $details.Range}}
+            {{if .CompareURL}}
+              <p class="tag-evidence">
+                {{if $details.RangeHistorical}}Last comparison found {{end}}<a aria-describedby="new-tab-description" href="{{url .CompareURL}}" target="_blank" rel="noreferrer">{{.Ahead}} {{if eq .Ahead 1}}commit{{else}}commits{{end}}</a>{{if not $details.RangeHistorical}} {{if eq .Ahead 1}}is{{else}}are{{end}}{{end}} on top of the selected tag.
+              </p>
+            {{else}}<p class="tag-evidence muted">Commit count unavailable.</p>{{end}}
+          {{end}}
           {{if .TagChoices}}
           <details class="tag-evidence" data-transient data-fold-key="tag-switch:{{$source.Name}}:{{$source.Repo}}@{{.CurrentTag}}">
             <summary>Change tag</summary>
@@ -67,23 +74,18 @@
           <details class="tag-evidence component-tag-details" data-fold-key="{{if .CurrentTag}}tag-evidence:{{$source.Name}}:{{$source.Repo}}@{{.CurrentTag}}{{else}}tag-repo-details:{{$source.Name}}:{{$source.Repo}}{{end}}">
             <summary>Details</summary>
             {{if .CurrentTag}}
-              <h4>PRs merged since the previous tag</h4>
-              {{if $details.PRsKnown}}
-                {{if $details.PRs}}
-                  <ol class="tag-release-prs">
-                    {{range $details.PRs}}
-                      <li><a aria-describedby="new-tab-description" href="{{url .URL}}" target="_blank" rel="noreferrer">#{{.Number}}{{with .Title}} · {{.}}{{end}}</a></li>
-                    {{end}}
-                  </ol>
-                {{else}}<p class="muted">No new PRs.</p>{{end}}
+              <h4>PRs merged since the selected tag</h4>
+              {{if $details.Range.PRs}}{{template "release-range-prs" $details.Range.PRs}}
+              {{else if and $details.Range.CompareURL (not $details.RangeError)}}<p class="muted">No merged PRs in this comparison.</p>
               {{else}}<p class="muted">PR list unavailable.</p>{{end}}
+              {{template "release-range-unassociated-commits" $details.Range.CommitsWithoutPR}}
             {{end}}
             {{with .SelectedTag}}
               {{if not .Tag.Evidence.At.IsZero}}<p class="muted">Last observed {{when .Tag.Evidence.At}}</p>{{end}}
               {{if $.AutomaticRetryPermissions}}{{template "tag-comment-permission" .}}{{end}}
             {{end}}
             {{if $details.DiscoveryError}}<p class="error-text">Discovery error: {{$details.DiscoveryError}}</p>{{else if .Repository.Evidence.Error}}<p class="error-text">Discovery error: {{.Repository.Evidence.Error}}</p>{{end}}
-            {{if $details.PRError}}<p class="error-text">PR discovery error: {{$details.PRError}}</p>{{end}}
+            {{if $details.RangeError}}<p class="error-text">{{if $details.Range.CompareURL}}Some PR links are unavailable.{{else}}Unable to compare the selected tag with the release branch.{{end}} {{$details.RangeError}}</p>{{end}}
             {{if not $details.NextRetry.IsZero}}<p>Next retry {{when $details.NextRetry}}</p>{{end}}
             {{with index $.Snapshot.Assessment.ReleaseGuides $source.Name}}<p><a aria-describedby="new-tab-description" href="{{url .}}" target="_blank" rel="noreferrer">{{title $source.Name}} release guide</a></p>{{end}}
           </details>

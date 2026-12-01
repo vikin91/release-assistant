@@ -10,71 +10,38 @@ import (
 )
 
 type (
-	// ComponentTagDetails holds display evidence for the selected tag and its inventory.
+	// ComponentTagDetails holds display evidence for the selected tag and its branch comparison.
 	ComponentTagDetails struct {
-		PRs                                                        []release.CandidatePR
-		PRsKnown                                                   bool
-		DiscoveryError, VerificationError, SelectionError, PRError string
-		NextRetry                                                  time.Time
+		Range                                                         release.CommitRange
+		RangeHistorical                                               bool
+		DiscoveryError, VerificationError, SelectionError, RangeError string
+		NextRetry                                                     time.Time
 	}
-	componentTagPRReader interface {
-		ReadComponentTagPRs(context.Context, release.Source, string, string) ([]release.CandidatePR, error)
+	componentTagRangeReader interface {
+		ReadComponentTagRange(context.Context, release.Source, string, string) (release.CommitRange, error)
 	}
 	componentTagRange struct {
-		tag, previousSHA, selectedSHA string
+		tag, tagSHA, headSHA string
 	}
 	componentTagHistory struct {
-		span componentTagRange
-		prs  []release.CandidatePR
-		err  string
+		span       componentTagRange
+		comparison release.CommitRange
+		err        string
 	}
 )
 
-// componentTagSpan uses a complete inventory to find the closest earlier release
-// in the configured stream. An unresolved earlier tag may be the predecessor.
 func (s *releaseWork) componentTagSpan(repo release.Repository) componentTagRange {
 	name := repo.Source.Name
 	selected := s.choices.Tags[name]
 	sha := s.confirmedSHAs[name]
-	major, minor, selectedPatch, ok := release.Version(selected)
-	names := s.componentTagNames[name].Names
-	if name == "acs" || (repo.TagsPending && len(names) == 0) || !ok || sha == "" {
+	if name == "acs" || selected == "" || sha == "" || repo.Head == "" {
 		return componentTagRange{}
 	}
-	previousPatch := -1
-	var previous release.Tag
-	var selectedFound, ambiguous bool
-	for _, tag := range repo.Tags {
-		if tag.Name == selected {
-			selectedFound = tag.SHA == sha && tag.Belongs == release.Yes && (len(names) == 0 || tag.Evidence.Fresh())
-		}
-		m, n, patch, valid := release.Version(tag.Name)
-		if !valid || m != major || n != minor || patch >= selectedPatch || patch < previousPatch || tag.Belongs == release.No {
-			continue
-		}
-		if patch > previousPatch {
-			previous, previousPatch, ambiguous = tag, patch, false
-		} else if tag.SHA != previous.SHA || tag.Belongs != previous.Belongs {
-			ambiguous = true
-		}
-	}
-	for _, name := range names {
-		m, n, patch, valid := release.Version(name)
-		if valid && m == major && n == minor && patch < selectedPatch && patch >= previousPatch &&
-			!slices.ContainsFunc(repo.Tags, func(tag release.Tag) bool {
-				return tag.Name == name && tag.Evidence.Fresh() && (tag.Belongs == release.No || tag.SHA == previous.SHA)
-			}) {
-			return componentTagRange{}
-		}
-	}
-	if !selectedFound || ambiguous || previous.SHA == "" || previous.Belongs != release.Yes || (len(names) > 0 && !previous.Evidence.Fresh()) {
-		return componentTagRange{}
-	}
-	return componentTagRange{tag: selected, previousSHA: previous.SHA, selectedSHA: sha}
+	return componentTagRange{tag: selected, tagSHA: sha, headSHA: repo.Head}
 }
 
 func (s *Session) refreshComponentTagHistory(ctx context.Context, generation, revision uint64, source release.Source) error {
-	reader, ok := s.discovery.(componentTagPRReader)
+	reader, ok := s.discovery.(componentTagRangeReader)
 	if !ok || source.Name == "acs" {
 		return nil
 	}
@@ -86,20 +53,20 @@ func (s *Session) refreshComponentTagHistory(ctx context.Context, generation, re
 	if !current || span.tag == "" || (previous.span == span && previous.err == "") {
 		return nil
 	}
-	prs, err := reader.ReadComponentTagPRs(ctx, source, span.previousSHA, span.selectedSHA)
+	comparison, err := reader.ReadComponentTagRange(ctx, source, span.tagSHA, span.headSHA)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if generation != s.generation || revision != s.workRevision || canceled(ctx) || span != s.componentTagSpan(s.repos[source.Name]) {
 		return nil
 	}
-	history := componentTagHistory{span: span, prs: prs}
+	history := componentTagHistory{span: span, comparison: comparison}
 	if err != nil {
 		history.err = err.Error()
 	}
 	s.componentTagHistory[source.Name] = history
-	s.recordReadResult(release.Target{Repo: source.Repo, Tag: span.tag}, "tag-history", history.err, "merged PRs for "+span.tag)
+	s.recordReadResult(release.Target{Repo: source.Repo, Tag: span.tag}, "tag-history", history.err, "commits after "+span.tag)
 	if err != nil {
-		return fmt.Errorf("reading merged PRs for %s: %w", span.tag, err)
+		return fmt.Errorf("reading commits after %s: %w", span.tag, err)
 	}
 	return nil
 }
@@ -112,18 +79,21 @@ func (s *Session) componentTagDetails(work *releaseWork, source release.Source, 
 		SelectionError:    work.readErrors["tag-selection "+target.String()],
 	}
 	history := work.componentTagHistory[source.Name]
-	span := work.componentTagSpan(work.repos[source.Name])
+	repo := work.repos[source.Name]
+	span := work.componentTagSpan(repo)
 	if history.span == span && span.tag != "" {
-		details.PRsKnown = history.err == ""
-		details.PRs = slices.Clone(history.prs)
-		details.PRError = history.err
+		details.Range = history.comparison
+		details.Range.PRs = slices.Clone(history.comparison.PRs)
+		details.Range.CommitsWithoutPR = slices.Clone(history.comparison.CommitsWithoutPR)
+		details.RangeHistorical = !repo.Evidence.Fresh() || details.DiscoveryError != ""
+		details.RangeError = history.err
 	}
-	if !active || (details.DiscoveryError == "" && details.PRError == "") {
+	if !active || (details.DiscoveryError == "" && details.RangeError == "") {
 		return details
 	}
 	var retry time.Time
 	for _, job := range s.pollJobs(source) {
-		if (job.kind != pollTags || details.DiscoveryError == "") && (job.kind != pollComponentTagHistory || details.PRError == "") {
+		if (job.kind != pollTags || details.DiscoveryError == "") && (job.kind != pollComponentTagHistory || details.RangeError == "") {
 			continue
 		}
 		record := work.polls[job.id(source)]

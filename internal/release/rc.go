@@ -22,14 +22,24 @@ type Candidate struct {
 	PRError string
 }
 
-// CandidatePR identifies a merged pull request associated with a commit in a release range.
-type CandidatePR struct {
-	Number int
-	Title  string
-	URL    string
-}
+type (
+	// CommitRange holds a branch comparison. CompareURL is set when the commit count is verified.
+	CommitRange struct {
+		Ahead            int
+		CompareURL       string
+		PRs              []CandidatePR
+		CommitsWithoutPR []CandidateCommit
+	}
 
-// CandidateCommit identifies a commit in the post-RC branch comparison.
-type CandidateCommit struct {
-	SHA, Subject, URL string
-}
+	// CandidatePR identifies a merged pull request associated with a commit in a release range.
+	CandidatePR struct {
+		Number int
+		Title  string
+		URL    string
+	}
+
+	// CandidateCommit identifies a commit in a release range.
+	CandidateCommit struct {
+		SHA, Subject, URL string
+	}
+)

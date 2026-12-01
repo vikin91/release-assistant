@@ -16,17 +16,36 @@ import (
 
 var renderedFormRE = regexp.MustCompile(`(?s)<form\b[^>]*>.*?</form>`)
 
-func TestComponentTagDetailsShowReleaseHistory(t *testing.T) {
+func TestComponentTagDetailsShowChangesSinceSelection(t *testing.T) {
 	observed := time.Now()
+	compareURL := "https://github.com/acme/fact/compare/tag-sha...branch-sha"
 	for name, tc := range map[string]struct {
-		details app.ComponentTagDetails
-		tag     string
-		want    string
+		details   app.ComponentTagDetails
+		tag       string
+		want      []string
+		wantCount string
 	}{
-		"verified history":                 {app.ComponentTagDetails{PRsKnown: true, PRs: []release.CandidatePR{{Number: 11, Title: "Fix the issue", URL: "https://github.com/acme/fact/pull/11"}}}, "3.25.1", "#11 · Fix the issue"},
-		"verified empty range":             {app.ComponentTagDetails{PRsKnown: true}, "3.25.1", "No new PRs."},
-		"unavailable range":                {app.ComponentTagDetails{}, "3.25.1", "PR list unavailable."},
-		"discovery fails before selection": {app.ComponentTagDetails{DiscoveryError: "GitHub is rate limited", NextRetry: observed.Add(time.Minute)}, "", "Discovery error: GitHub is rate limited"},
+		"verified range": {
+			details: app.ComponentTagDetails{Range: release.CommitRange{
+				Ahead: 2, CompareURL: compareURL,
+				PRs:              []release.CandidatePR{{Number: 11, Title: "Fix the issue", URL: "https://github.com/acme/fact/pull/11"}},
+				CommitsWithoutPR: []release.CandidateCommit{{Subject: "Update metadata", URL: "https://github.com/acme/fact/commit/branch-sha"}},
+			}},
+			tag: "3.25.1", want: []string{"#11 Fix the issue", "Update metadata"}, wantCount: ">2 commits</a> are on top of the selected tag.",
+		},
+		"verified empty range": {
+			details: app.ComponentTagDetails{Range: release.CommitRange{CompareURL: compareURL}},
+			tag:     "3.25.1", want: []string{"No merged PRs in this comparison."}, wantCount: ">0 commits</a> are on top of the selected tag.",
+		},
+		"partially available range": {
+			details: app.ComponentTagDetails{Range: release.CommitRange{Ahead: 1, CompareURL: compareURL}, RangeError: "GitHub unavailable"},
+			tag:     "3.25.1", want: []string{"PR list unavailable.", "Some PR links are unavailable."}, wantCount: ">1 commit</a> is on top of the selected tag.",
+		},
+		"unavailable range": {tag: "3.25.1", want: []string{"PR list unavailable."}, wantCount: "Commit count unavailable."},
+		"discovery fails before selection": {
+			details: app.ComponentTagDetails{DiscoveryError: "GitHub is rate limited", NextRetry: observed.Add(time.Minute)},
+			want:    []string{"Discovery error: GitHub is rate limited"},
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			source := validACS5Config().Components[0]
@@ -44,13 +63,19 @@ func TestComponentTagDetailsShowReleaseHistory(t *testing.T) {
 			}
 			body := newBrowser(t, application).getBody(t)
 			details := between(t, body, `data-fold-key="`+key+`"`, "</details>")
-			for _, want := range []string{tc.want, "Fact release guide"} {
+			for _, want := range append(tc.want, "Fact release guide") {
 				if !strings.Contains(details, want) {
 					t.Errorf("details missing %q", want)
 				}
 			}
-			if tc.tag != "" && (!strings.Contains(details, "PRs merged since the previous tag") || !strings.Contains(details, "Last observed "+formatTime(observed))) {
-				t.Error("missing tag history heading or observation")
+			if tc.tag != "" && (!strings.Contains(details, "PRs merged since the selected tag") || !strings.Contains(details, "Last observed "+formatTime(observed))) {
+				t.Error("missing comparison heading or tag observation")
+			}
+			if tc.wantCount != "" {
+				beforeDetails, _, _ := strings.Cut(body, `data-fold-key="`+key+`"`)
+				if !strings.Contains(beforeDetails, tc.wantCount) {
+					t.Errorf("missing count outside the fold: %q", tc.wantCount)
+				}
 			}
 			if strings.Contains(details, "Next retry") != !tc.details.NextRetry.IsZero() {
 				t.Error("retry time visibility must follow scheduling evidence")
@@ -194,8 +219,8 @@ func TestSelectedTagWorkflowRendersSummaryAlternativesAndEvidence(t *testing.T) 
 		t.Fatal("selected Fact tag row missing")
 	}
 	details := between(t, current, `data-fold-key="tag-evidence:fact:acme/fact@3.25.1"`, "</details>")
-	if !strings.Contains(details, "PRs merged since the previous tag") || strings.Contains(details, "merge-1") {
-		t.Fatal("selected tag details must show tag history without merge coverage")
+	if !strings.Contains(details, "PRs merged since the selected tag") || strings.Contains(details, "merge-1") {
+		t.Fatal("selected tag details must show changes since the selected tag")
 	}
 	var tagGrantForm string
 	for _, form := range renderedFormRE.FindAllString(details, -1) {
