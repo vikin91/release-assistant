@@ -259,13 +259,19 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 	for _, summary := range prs {
 		p := convertPR(req.Source.Repo, summary)
 		if ignored[p.Target.PR] {
-			result.PRs = append(result.PRs, p)
+			if !req.PRListRefresh {
+				result.PRs = append(result.PRs, p)
+			}
 			continue
 		}
-		if p.State == "open" && req.Reads(app.ReadChecks) && (req.Scope == app.ReadAll || tracked[p.Target.PR] || p.Target.PR == req.PinningPR) {
+		if !req.PRListRefresh && p.State == "open" && req.Reads(app.ReadChecks) && (req.Scope == app.ReadAll || tracked[p.Target.PR] || p.Target.PR == req.PinningPR) {
 			c.readChecks(ctx, source, &p, classicEnforcement)
 		}
 		result.PRs = append(result.PRs, p)
+	}
+	if req.PRListRefresh {
+		c.readListedPRMergeStates(ctx, cycle, result, ignored)
+		issues = append(issues, c.resolveUnknownMergeStates(ctx, result.PRs)...)
 	}
 	numbers := make([]int, 0, len(resolve))
 	for _, target := range req.Tracked {
@@ -284,10 +290,18 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 			issues = append(issues, err)
 			continue
 		}
-		if p.State == "open" && p.Base == source.Branch && req.Reads(app.ReadChecks) && tracked[number] {
+		if !req.PRListRefresh && p.State == "open" && p.Base == source.Branch && req.Reads(app.ReadChecks) && tracked[number] {
 			c.readChecks(ctx, source, &p, classicEnforcement)
 		}
 		result.PRs = append(result.PRs, p)
+	}
+	if req.PRListRefresh && req.Reads(app.ReadChecks) {
+		for i := range result.PRs {
+			p := &result.PRs[i]
+			if tracked[p.Target.PR] && p.State == "open" && p.Base == source.Branch && p.Evidence.Fresh() {
+				c.readChecks(ctx, source, p, classicEnforcement)
+			}
+		}
 	}
 	if source.Name == "acs" && req.Reads(app.ReadPins) {
 		cycle.reserved = 0
@@ -379,13 +393,13 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 			result.Tags, result.TagsPending = acsTags, rcErr != nil
 			err = errors.Join(err, rcErr)
 		}
-	} else if source.Name == "acs" && req.Reads(app.ReadPRs) {
+	} else if source.Name == "acs" && req.Reads(app.ReadPRs) && !req.PRListRefresh {
 		result.Candidate = c.completeCandidatePRs(ctx, source, req.PreviousCandidate, result.Head)
 	}
 	if source.Name == "acs" && (req.DetectPinningPR || req.ComparePinDiffs) && req.Reads(app.ReadPRs) {
 		result.PinDiscovery = c.discoverPinFiles(ctx, req, prs, prErr, result.Head)
 	}
-	if req.Reads(app.ReadPRs) {
+	if req.Reads(app.ReadPRs) && !req.PRListRefresh {
 		c.readListedPRMergeStates(ctx, cycle, result, ignored)
 	}
 	return result, err

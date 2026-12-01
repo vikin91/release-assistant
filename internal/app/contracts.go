@@ -29,6 +29,8 @@ type (
 		PreviousPinFiles map[int]release.PinFileMatch
 		Version          string
 		Scope            DiscoveryScope
+		// PRListRefresh keeps a manual branch refresh scoped to PR status and included checks.
+		PRListRefresh bool
 		// TagRefresh identifies a manual inventory restart across its bounded batches.
 		TagRefresh string
 		// Progress publishes verified tags while the remaining inventory is still loading.

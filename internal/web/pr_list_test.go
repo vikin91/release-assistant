@@ -25,6 +25,36 @@ func TestPRListsShowSelectionAndObservedChecks(t *testing.T) {
 	}
 }
 
+func TestPRListRefreshPostsForTheDisplayedSource(t *testing.T) {
+	for tab, section := range map[string]string{
+		"collector-prs": "collector-pr-selection",
+		"fact-prs":      "fact-pr-selection",
+		"acs-prs":       "acs-prs-pr-selection",
+	} {
+		t.Run(tab, func(t *testing.T) {
+			application := &fakeApplication{snapshot: app.Snapshot{
+				Config: validACS5Config(), Monitoring: true, Generation: 16,
+			}}
+			browser := newBrowser(t, application)
+			panel := activityPanel(t, browser.getBody(t), tab)
+			form := formContaining(t, panel, `name="kind" value="refresh-prs"`)
+			if !strings.Contains(form, `<button type="submit">Refresh PRs</button>`) {
+				t.Fatal("refresh should be available on an empty list in read-only mode")
+			}
+			values := url.Values{}
+			for _, field := range []string{"tab", "kind", "generation"} {
+				values.Set(field, formInputValue(t, form, field))
+			}
+			response := browser.post(values)
+			source, _, _ := strings.Cut(tab, "-")
+			if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/?tab="+tab+"#"+section ||
+				len(application.actions) != 1 || application.actions[0].Component != source || application.actions[0].Generation != 16 {
+				t.Fatalf("unexpected refresh response %d and actions %v", response.Code, application.actions)
+			}
+		})
+	}
+}
+
 func TestComponentPRViewsHaveIndependentStatusesAndControls(t *testing.T) {
 	config := prefilledConfig("4.10.12")
 	config.Branch = "release-4.10"

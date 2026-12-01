@@ -193,6 +193,12 @@ func (s *Session) monitor(ctx context.Context, generation uint64, source release
 		if s.startupUntil.IsZero() {
 			s.startupUntil = now.Add(5 * time.Minute)
 		}
+		if refresh := s.prListRefreshes[source.Name]; !imagesOnly && refresh.Pending && refresh.generation == generation {
+			revision := s.workRevision
+			s.mu.Unlock()
+			s.runPRListRefresh(ctx, generation, revision, source)
+			continue
+		}
 		var due []pollJob
 		var next time.Time
 		for _, job := range s.pollJobs(source) {
@@ -239,6 +245,12 @@ func (s *Session) monitor(ctx context.Context, generation uint64, source release
 				break
 			}
 			s.runPoll(cycle, generation, revision, source, job)
+			s.mu.Lock()
+			refresh := s.prListRefreshes[source.Name]
+			s.mu.Unlock()
+			if !imagesOnly && refresh.Pending && refresh.generation == generation {
+				break
+			}
 		}
 	}
 }

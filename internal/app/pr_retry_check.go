@@ -77,6 +77,20 @@ func (s *Session) checkPRRetries(ctx context.Context, a Action) error {
 			}
 		}
 	}
+	return s.readPRRetryEvidence(ctx, a)
+}
+
+// readPRRetryEvidence reuses the known head and publishes only for the current selection.
+func (s *Session) readPRRetryEvidence(ctx context.Context, a Action) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	_, allowed := s.retryCheckSource(a)
+	s.mu.Unlock()
+	if !allowed {
+		return fmt.Errorf("PR head or inclusion changed before the retry check")
+	}
 	ctx = githubread.WithPriority(ctx, githubread.Builds, a.Target.Repo)
 	check := PRRetryCheck{SHA: a.SHA, Started: time.Now()}
 	var reads sync.WaitGroup

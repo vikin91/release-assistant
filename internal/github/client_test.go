@@ -720,6 +720,66 @@ func TestPRDiscoveryReadsMergeStateWithoutCheckResults(t *testing.T) {
 	}
 }
 
+func TestPRListRefreshReadsChecksOnlyForTrackedOpenPRs(t *testing.T) {
+	source := release.Source{Name: "fact", Repo: "acme/fact", Branch: "release"}
+	server := newFakeServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body string
+		switch strings.TrimPrefix(r.URL.Path, "/repos/acme/fact") {
+		case "/branches/release":
+			body = `{"commit":{"sha":"branch-sha"}}`
+		case "/pulls":
+			if r.URL.Query().Get("base") != source.Branch {
+				t.Errorf("inventory base = %q", r.URL.Query().Get("base"))
+			}
+			body = `[
+				{"number":1,"state":"open","base":{"ref":"release"},"head":{"sha":"included"}},
+				{"number":2,"state":"open","base":{"ref":"release"},"head":{"sha":"excluded"}},
+				{"number":3,"state":"open","base":{"ref":"release"},"head":{"sha":"hidden"}},
+				{"number":4,"state":"open","base":{"ref":"release"},"head":{"sha":"undecided"}}
+			]`
+		case "/graphql":
+			body = `{"data":{"repository":{"pullRequests":{"nodes":[
+				{"number":1,"headRefOid":"included","mergeStateStatus":"BLOCKED"},
+				{"number":2,"headRefOid":"excluded","mergeStateStatus":"DIRTY"},
+				{"number":3,"headRefOid":"hidden","mergeStateStatus":"CLEAN"}
+			]}}}}`
+		case "/pulls/4":
+			body = `{"number":4,"state":"open","base":{"ref":"release"},"head":{"sha":"new-head"},"mergeable_state":"clean"}`
+		case "/pulls/5":
+			body = `{"number":5,"state":"closed","base":{"ref":"release"},"head":{"sha":"old-head"},"merged":true}`
+		case "/commits/included/check-runs":
+			body = `{"total_count":1,"check_runs":[{"name":"test","conclusion":"failure"}]}`
+		case "/commits/included/statuses", "/rules/branches/release":
+			body = `[]`
+		case "/branches/release/protection/required_status_checks":
+			body = `{"contexts":["test"]}`
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, body)
+	}))
+	defer server.Close()
+	target := func(n int) release.Target { return release.Target{Repo: source.Repo, PR: n} }
+	client := New(server.URL, "fixture", server.Client())
+	repo, err := client.Discover(t.Context(), app.DiscoveryRequest{
+		Source: source, Scope: app.ReadPRs | app.ReadChecks | app.ReadTargets, PRListRefresh: true,
+		Tracked: []release.Target{target(1)}, Ignored: []release.Target{target(3)},
+		PreviouslyOpen: []int{1, 2, 3, 5},
+	})
+	if err != nil || len(repo.PRs) != 4 || !repo.PRListEvidence.Fresh() {
+		t.Fatalf("unexpected inventory: %+v, err=%v", repo.PRs, err)
+	}
+	included, excluded, undecided, merged := repo.PRs[0], repo.PRs[1], repo.PRs[2], repo.PRs[3]
+	if included.MergeState != "blocked" || len(included.Checks) != 1 || included.Checks[0].Conclusion != "failure" ||
+		excluded.MergeState != "dirty" || !excluded.ChecksEvidence.At.IsZero() ||
+		undecided.MergeState != "clean" || undecided.SHA != "new-head" || !undecided.ChecksEvidence.At.IsZero() ||
+		!merged.Merged || !merged.ChecksEvidence.At.IsZero() {
+		t.Fatalf("unexpected PR evidence: %+v", repo.PRs)
+	}
+}
+
 func TestFileDecodesBase64Contents(t *testing.T) {
 	want := []byte("3.25.4\n")
 	srv := newFakeServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

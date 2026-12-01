@@ -60,9 +60,11 @@ type (
 		// VulnerabilityBranchSHA is the verified branch commit used by the review.
 		VulnerabilityBranchSHA string
 		// BranchVulnerabilities holds scan evidence for the current untagged tip.
-		BranchVulnerabilities       release.RCVulnerabilities
-		RCVulnerabilityRetryAt      time.Time
-		PRRetryChecks               map[release.Target]PRRetryCheck
+		BranchVulnerabilities  release.RCVulnerabilities
+		RCVulnerabilityRetryAt time.Time
+		PRRetryChecks          map[release.Target]PRRetryCheck
+		// PRListRefreshes exposes the result of a manual refresh by source name.
+		PRListRefreshes             map[string]PRListRefresh
 		RetestQueue                 []RetestItem
 		RetestLog                   []RetestDecision
 		Assessment                  release.Assessment
@@ -166,6 +168,7 @@ type (
 		tagChecks        map[string]tagCheckObservation
 		manualRetries    map[release.Target]release.ManualRetryReport
 		prRetryChecks    map[release.Target]PRRetryCheck
+		prListRefreshes  map[string]PRListRefresh
 		pendingPRChecks  map[release.Target]bool
 		retestQueue      []RetestItem
 		retestLog        []RetestDecision
@@ -263,6 +266,7 @@ func newReleaseWork() *releaseWork {
 		prRefreshHeads:  map[release.Target]string{},
 		manualRetries:   map[release.Target]release.ManualRetryReport{},
 		prRetryChecks:   map[release.Target]PRRetryCheck{},
+		prListRefreshes: map[string]PRListRefresh{},
 		pendingPRChecks: map[release.Target]bool{},
 		tagChecks:       make(map[string]tagCheckObservation),
 		confirmedSHAs:   map[string]string{},
@@ -357,6 +361,8 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 	switch a.Kind {
 	case "fetch-tag-names", "verify-recent-tags", "select-fetched-tag":
 		return s.requestComponentTagAction(a)
+	case "refresh-prs":
+		return s.requestPRListRefresh(a.Component)
 	case "refresh-rc":
 		if err := s.config.Validate(); err != nil {
 			return err
@@ -740,6 +746,13 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 			x.ComponentTagActions[name] = action.kind
 		}
 		x.Loading = len(x.ComponentTagActions) > 0
+		x.PRListRefreshes = make(map[string]PRListRefresh, len(work.prListRefreshes))
+		for name, refresh := range work.prListRefreshes {
+			if refresh.generation == s.generation {
+				x.PRListRefreshes[name] = refresh
+				x.Loading = x.Loading || refresh.Pending
+			}
+		}
 	}
 	x.ComponentTagNames = make(map[string]ComponentTagNames, len(c.Components))
 	for _, source := range c.Components {
@@ -942,7 +955,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 	c := s.config
 	ctx = s.dispatcher.WithScope(apilog.WithRelease(ctx, c.Version))
 	earlyComponentImages := work.images && !s.rcReady()
-	request := DiscoveryRequest{Source: source, ConfirmedTag: s.choices.Tags[source.Name], Version: c.Version, Scope: work.scope}
+	request := DiscoveryRequest{Source: source, ConfirmedTag: s.choices.Tags[source.Name], Version: c.Version, Scope: work.scope, PRListRefresh: work.prListRefresh}
 	initial := discover && request.Reads(ReadPRs) && !s.initiallyLoaded[source.Name]
 	if request.Reads(ReadPRs) {
 		for _, p := range s.repos[source.Name].PRs {
@@ -961,7 +974,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 	if source.Name == "acs" {
 		request.PinningPR = max(c.PinningPR, s.pendingPinningPR)
 		request.PreviousCandidate = s.repos["acs"].Candidate
-		if request.Reads(ReadPRs) {
+		if request.Reads(ReadPRs) && !work.prListRefresh {
 			request.DetectPinningPR = c.PinningPR == 0
 			request.ComparePinDiffs = s.dispatcher.PinningAvailable()
 			if request.DetectPinningPR || request.ComparePinDiffs {
@@ -993,7 +1006,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			continue
 		}
 		if t.Repo == source.Repo {
-			if choice == release.Ignored || choice == release.Excluded {
+			if choice == release.Ignored || (choice == release.Excluded && !work.prListRefresh) {
 				request.Ignored = append(request.Ignored, t)
 			} else if choice == release.Included || !scoped {
 				request.Tracked = append(request.Tracked, t)
@@ -1082,6 +1095,21 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 				}
 			}
 		}
+		if work.prListRefresh {
+			r.PRs = slices.DeleteFunc(slices.Clone(r.PRs), func(pr release.PR) bool {
+				return s.choices.PRs[pr.Target] == release.Ignored
+			})
+			for i, pr := range r.PRs {
+				// A per-PR refresh can verify a new revision while the list reads checks.
+				index := slices.IndexFunc(old.PRs, func(current release.PR) bool {
+					return current.Target == pr.Target && current.Evidence.Fresh() && current.Evidence.At.After(pr.Evidence.At) &&
+						(current.SHA != pr.SHA || current.State != pr.State || current.Base != pr.Base)
+				})
+				if index >= 0 {
+					r.PRs[i] = old.PRs[index]
+				}
+			}
+		}
 		if scoped {
 			r = mergeDiscovery(old, r, request)
 		}
@@ -1105,6 +1133,10 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			}
 		}
 		for _, p := range old.PRs {
+			if work.prListRefresh && s.choices.PRs[p.Target] == release.Ignored {
+				r.PRs = append(r.PRs, p)
+				continue
+			}
 			if slices.ContainsFunc(r.PRs, func(v release.PR) bool { return v.Target == p.Target }) {
 				continue
 			}
@@ -1122,6 +1154,9 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 		}
 		if request.Reads(ReadPRs) {
 			for _, pr := range r.PRs {
+				if work.prListRefresh && s.choices.PRs[pr.Target] == release.Ignored {
+					continue
+				}
 				if pr.Evidence.Fresh() || pr.Evidence.Error != "" {
 					s.recordReadResult(pr.Target, "pr-refresh", pr.Evidence.Error, consoleRevision(pr.Target, pr.SHA))
 				}
@@ -1166,6 +1201,9 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 		}
 		s.observeDashboardRepo(r, completeTags, problem)
 		for _, p := range r.PRs {
+			if work.prListRefresh && s.choices.PRs[p.Target] == release.Ignored {
+				continue
+			}
 			if request.Reads(ReadChecks) && p.State == "open" && s.choices.PRs[p.Target] == release.Included {
 				var before checkActivity
 				if index := slices.IndexFunc(old.PRs, func(previous release.PR) bool { return previous.Target == p.Target }); index >= 0 {

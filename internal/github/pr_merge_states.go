@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -78,4 +79,21 @@ func (c *Client) readListedPRMergeStates(ctx context.Context, cycle *discoveryCy
 		}
 		request.Variables["cursor"] = page.PageInfo.EndCursor
 	}
+}
+
+// resolveUnknownMergeStates uses PR details when the branch query leaves a verdict missing.
+func (c *Client) resolveUnknownMergeStates(ctx context.Context, prs []release.PR) []error {
+	var issues []error
+	for i, pr := range prs {
+		if pr.State != "open" || pr.Draft || pr.MergeState != "" {
+			continue
+		}
+		observed, err := c.ReadPR(ctx, pr.Target)
+		if err != nil {
+			issues = append(issues, fmt.Errorf("reading mergeability for %s: %w", pr.Target, err))
+			continue
+		}
+		prs[i] = observed
+	}
+	return issues
 }

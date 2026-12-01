@@ -336,6 +336,12 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 		destination += "#component-tags-" + action.Component
 	case "check-pr-retries", "refresh-pr":
 		destination += "#" + prRetryAnchor(action.Target)
+	case "refresh-prs":
+		if action.Component == "acs" {
+			destination += "#acs-prs-pr-selection"
+		} else {
+			destination += "#" + componentPRSection(action.Component)
+		}
 	case "component-pr-choices":
 		destination += "#" + componentPRSection(action.Component)
 	}
@@ -568,6 +574,15 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 	case "check-pr-retries", "refresh-pr":
 		if a.Target.PR < 1 || !a.Target.Valid() || a.SHA == "" {
 			return a, fmt.Errorf("PR refresh requires the displayed PR and SHA")
+		}
+	case "refresh-prs":
+		switch form.Get("tab") {
+		case "acs-prs":
+			a.Component = "acs"
+		case "collector-prs", "fact-prs":
+			a.Component = prComponent(form.Get("tab"))
+		default:
+			return a, fmt.Errorf("refresh PRs from the matching PR page")
 		}
 	case "choice":
 		a.Choice = release.Choice(lastFormValue(form, "choice"))

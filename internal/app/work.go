@@ -14,6 +14,7 @@ type sourceWork struct {
 	plans, images     bool
 	tag, alternateTag string
 	scheduled         bool
+	prListRefresh     bool
 }
 
 func (s *Session) rcReady() bool {
@@ -102,8 +103,7 @@ func mergeDiscovery(old, latest release.Repository, request DiscoveryRequest) re
 			}
 		}
 	}
-	if !request.Reads(ReadPRs) {
-		latest.PRListEvidence = old.PRListEvidence
+	if !request.Reads(ReadPRs) || request.PRListRefresh {
 		latest.PinDiscovery = old.PinDiscovery
 		if old.Head != latest.Head {
 			latest.PinDiscovery.Files = nil
@@ -115,6 +115,9 @@ func mergeDiscovery(old, latest release.Repository, request DiscoveryRequest) re
 				latest.PinDiscovery.Evidence.Known = false
 			}
 		}
+	}
+	if !request.Reads(ReadPRs) {
+		latest.PRListEvidence = old.PRListEvidence
 		prs := slices.Clone(old.PRs)
 		for _, p := range latest.PRs {
 			index := slices.IndexFunc(prs, func(pr release.PR) bool { return pr.Target == p.Target })
@@ -172,7 +175,7 @@ func mergeDiscovery(old, latest release.Repository, request DiscoveryRequest) re
 			}
 		case latest.Head != old.Head:
 			latest.Candidate = release.Candidate{}
-		case !request.Reads(ReadPRs) || !sameCandidateRange(old.Candidate, latest.Candidate):
+		case !request.Reads(ReadPRs) || request.PRListRefresh || !sameCandidateRange(old.Candidate, latest.Candidate):
 			latest.Candidate = old.Candidate
 		}
 	}

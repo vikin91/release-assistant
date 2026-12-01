@@ -31,6 +31,18 @@
         {{end}}
       {{end}}{{end}}
     </header>
+    {{if or (eq $source.Name "collector") (eq $source.Name "fact") (eq $source.Name "acs")}}
+      {{$refresh := index .Snapshot.PRListRefreshes $source.Name}}
+      <form method="post" action="/action#{{.PRSection}}" class="control-row">
+        <input type="hidden" name="tab" value="{{.Tab}}">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
+        <input type="hidden" name="kind" value="refresh-prs">
+        <button type="submit"{{if or $refresh.Pending (not .Snapshot.Monitoring)}} disabled{{end}}>Refresh PRs</button>
+        <span role="status" class="muted">{{if $refresh.Pending}}Refreshing PRs and included checks…{{end}}</span>
+      </form>
+      {{if $refresh.Error}}<p class="error-text" role="status">{{$refresh.Error}}</p>{{end}}
+    {{end}}
     {{if $triage.PinDiscoveryStatus}}<p>{{$triage.PinDiscoveryStatus}}</p>{{end}}
     <fieldset class="pr-list-filters" data-live-preserve>
       <legend>Filter open and selected PRs</legend>
