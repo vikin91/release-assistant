@@ -181,7 +181,7 @@ func checkPRList(t *testing.T, config release.Config, source release.Source, tab
 	if !strings.Contains(body, `name="`+section+`-filter" value="attention"`) {
 		t.Fatal("the PR list needs its own filter group")
 	}
-	if tab == "acs-prs" && (strings.Count(tabBody, "Open pinning PR #8</a>") != 1 || strings.Count(body, "change-8") != 1 || !strings.Contains(body, "data-open-section>Pinning PR</a>")) {
+	if tab == "acs-prs" && (strings.Count(tabBody, "Open pinning PR #8</a>") != 1 || strings.Count(body, "change-8") != 1 || !strings.Contains(body, "data-open-section>Confirmed pinning PR</a>")) {
 		t.Fatal("expected one confirmed pinning PR row")
 	}
 	hasIgnoredFilter := strings.Contains(body, `-filter" value="ignored"`)
@@ -469,7 +469,7 @@ func TestSettingsKeepsPendingPinningChoiceWithItsRelease(t *testing.T) {
 	}
 }
 
-func TestIncludedPinningPRHasNoChoiceControls(t *testing.T) {
+func TestIncludedPinningPRShowsLockedChoiceControlsWhileAwaitingMerge(t *testing.T) {
 	for name, merged := range map[string]bool{"awaiting merge": false, "merged": true} {
 		t.Run(name, func(t *testing.T) {
 			c := validACS5Config()
@@ -485,18 +485,25 @@ func TestIncludedPinningPRHasNoChoiceControls(t *testing.T) {
 			if merged {
 				count = "1 included and merged"
 			}
-			if !strings.Contains(list, count) || strings.Contains(list, `name="kind" value="choice"`) {
-				t.Fatal("incorrect pinning PR controls or count", list)
+			if !strings.Contains(list, count) || strings.Contains(list, "Use as pinning PR") {
+				t.Fatal("incorrect pinning PR action or count", list)
 			}
 			if !merged {
 				metadata := between(t, list, `class="pr-meta"`, "</div>")
 				choice := between(t, list, `class="pr-list-choice"`, "</div>")
-				if !strings.Contains(metadata, `href="/?tab=acs-prs#pinning-details" data-open-section>Pinning PR</a>`) ||
+				if !strings.Contains(metadata, `class="pill yes" href="/?tab=acs-prs#pinning-details" data-open-section>Confirmed pinning PR</a>`) ||
 					!strings.Contains(choice, `<span class="pill">Included</span>`) || strings.Contains(choice, "pinning") {
 					t.Fatalf("incorrect pinning row layout: metadata=%s choice=%s", metadata, choice)
 				}
-			} else if strings.Count(list, "Confirmed pinning PR") != 1 {
-				t.Fatal("merged pinning PR is missing its details link")
+				form := formContaining(t, list, `aria-label="PR 19 inclusion"`)
+				for _, label := range []string{"Include", "Exclude", "Ignore &amp; hide"} {
+					assertButtonTextDisabled(t, label, form, label, true)
+				}
+				if !strings.Contains(form, `value="included" aria-pressed="true"`) || !strings.Contains(form, `value="excluded" aria-pressed="false"`) {
+					t.Fatal("pinning PR should show Include as selected and Exclude as clear")
+				}
+			} else if strings.Count(list, "Confirmed pinning PR") != 1 || strings.Contains(list, `name="kind" value="choice"`) {
+				t.Fatal("merged pinning PR should only show its details link")
 			}
 			form := formContaining(t, list, `class="control-row pr-list-bulk"`)
 			for _, label := range []string{"Include all", "Exclude all", "Ignore &amp; hide all"} {

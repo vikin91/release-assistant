@@ -68,7 +68,7 @@
                 {{if $.Snapshot.RequirePRLabel}}{{template "pr-label-badge" .PR}}{{end}}
                 <div class="pr-meta">
                   {{template "pr-identity-summary" .PR}}{{if not .PR.CreatedAt.IsZero}} · created {{prAge .PR.CreatedAt}}{{end}}{{if not .PR.UpdatedAt.IsZero}} · updated {{prAge .PR.UpdatedAt}}{{end}}
-                  {{if $confirmedPinning}} · <a class="muted" href="{{profilePage $.ProfileID "acs-prs"}}#pinning-details" data-open-section>Pinning PR</a>{{end}}
+                  {{if $confirmedPinning}} · <a class="pill yes" href="{{profilePage $.ProfileID "acs-prs"}}#pinning-details" data-open-section>Confirmed pinning PR</a>{{end}}
                   {{if eq (truth $row.MergeStatus) "yes"}}<span class="pill yes">Ready to merge</span>
                   {{else if eq (truth $row.MergeStatus) "no"}}<span class="pill no">Merge blocked</span>{{end}}
                 </div>
@@ -81,8 +81,8 @@
               </div>
               {{if eq .Choice "included"}}{{template "pr-list-checks" $row.Checks}}{{template "historical-evidence" .PR.CheckResultsEvidence}}{{if not .PR.CheckResultsEvidence.Historical}}{{template "historical-evidence" .PR.ChecksEvidence}}{{end}}{{end}}
             </div>
-            {{if not $confirmedPinning}}<div class="control-row">
-              {{if and (not $component) .PR.Evidence.Fresh .PR.SHA (eq .PR.State "open") (eq .PR.Base $.Snapshot.Config.Branch)}}
+            <div class="control-row">
+              {{if and (not $confirmedPinning) (not $component) .PR.Evidence.Fresh .PR.SHA (eq .PR.State "open") (eq .PR.Base $.Snapshot.Config.Branch)}}
               <form method="post" action="/action#{{$.PRSection}}" class="inline-form">
                 <input type="hidden" name="kind" value="use-pinning-pr"><input type="hidden" name="tab" value="{{$.Tab}}">
                 <input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="generation" value="{{$.Snapshot.Generation}}">
@@ -90,11 +90,11 @@
                 <button type="submit">Use as pinning PR</button>
               </form>{{end}}
               <form method="post" action="/action#{{$.PRSection}}" class="inline-form choice-form" aria-label="PR {{.PR.Target.PR}} inclusion"><input type="hidden" name="tab" value="{{$.Tab}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="generation" value="{{$.Snapshot.Generation}}"><input type="hidden" name="kind" value="choice"><input type="hidden" name="repo" value="{{.PR.Target.Repo}}"><input type="hidden" name="pr" value="{{.PR.Target.PR}}"><input type="hidden" name="sha" value="{{.PR.SHA}}">
-                <button type="submit" name="choice" value="included" aria-pressed="{{if eq .Choice "included"}}true{{else}}false{{end}}">Include</button>
-                <button type="submit" name="choice" value="excluded" aria-pressed="{{if eq .Choice "excluded"}}true{{else}}false{{end}}">Exclude</button>
-                {{if ne .Choice "ignored"}}<button type="submit" name="choice" value="ignored">Ignore &amp; hide</button>{{end}}
+                <button type="submit" name="choice" value="included" aria-pressed="{{eq .Choice "included"}}"{{if $confirmedPinning}} disabled{{end}}>Include</button>
+                <button type="submit" name="choice" value="excluded" aria-pressed="{{eq .Choice "excluded"}}"{{if $confirmedPinning}} disabled{{end}}>Exclude</button>
+                {{if ne .Choice "ignored"}}<button type="submit" name="choice" value="ignored"{{if $confirmedPinning}} disabled{{end}}>Ignore &amp; hide</button>{{end}}
               </form>
-            </div>{{end}}
+            </div>
             {{if ne .Choice "ignored"}}<div class="pr-list-disclosures">
               {{if $.AutomaticRetryPermissions}}
               <form method="post" action="/action#{{$.PRSection}}" class="inline-form grant-form" data-autosubmit><input type="hidden" name="tab" value="{{$.Tab}}"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="generation" value="{{$.Snapshot.Generation}}"><input type="hidden" name="kind" value="grant"><input type="hidden" name="repo" value="{{.PR.Target.Repo}}"><input type="hidden" name="pr" value="{{.PR.Target.PR}}"><input type="hidden" name="sha" value="{{.PR.SHA}}"><input type="hidden" name="enabled" value="false"><label class="check{{if not .CanGrant}} disabled-control{{end}}" title="Saves immediately"><input type="checkbox" name="enabled" value="true" {{if and .Authority .Authority.Granted}}checked{{end}}{{if not .CanGrant}} disabled{{end}}> {{retryCommentPermissionLabel}}</label><noscript><button type="submit"{{if not .CanGrant}} disabled{{end}}>Apply automatic posting permission</button></noscript></form>
