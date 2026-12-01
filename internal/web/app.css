@@ -512,6 +512,19 @@ thead th { @apply text-xs font-medium text-muted-foreground; }
 
 .release-switcher { flex-basis: 100%; min-width: 0; border-block: 1px solid var(--border); padding-block-start: .5rem; }
 .release-activation { margin: 0; }
+.active-release-status {
+  @apply inline-flex min-h-9 items-center justify-center rounded-md border px-3 py-1.5 text-sm leading-snug font-medium;
+  --activation-color: var(--green);
+}
+.release-identity :is(.release-activation button, .active-release-status) {
+  min-inline-size: 8rem;
+  color: var(--activation-color, var(--amber));
+  border-color: color-mix(in srgb, currentColor 45%, var(--border));
+  background: color-mix(in srgb, currentColor 13%, var(--card));
+}
+.release-identity .release-activation button:hover {
+  background: color-mix(in srgb, currentColor 23%, var(--card));
+}
 .release-actions { display: flex; align-items: start; flex-wrap: wrap; gap: .4rem; }
 .paused-controls { display: contents; }
 .release-logo { display: inline-flex; align-items: center; gap: .5rem; color: var(--foreground); font-weight: 600; flex: none; }

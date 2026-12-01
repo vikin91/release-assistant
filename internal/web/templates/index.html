@@ -25,17 +25,19 @@
   </nav>
   {{end}}
   <button type="button" class="drawer-toggle" popovertarget="release-navigation" aria-label="Open release navigation">{{template "nav-icon" "menu"}}</button>
-  {{if $home}}<div class="release-identity"></div>{{else}}
-  <div class="release-identity"><h1>{{if .Configured}}ACS {{.Snapshot.Config.Version}}{{else if .ProfileID}}Unconfigured release{{else}}{{.Title}}{{end}}</h1>{{if .Configured}}<code>{{.Snapshot.Config.Branch}}</code>{{end}}</div>
-  {{end}}
-  {{if and .Profiles .Configured .ProfileID (not $home)}}
-    {{if .ViewingInactive}}
-    <span class="pill muted">Inactive</span>
-    {{template "activate-release" (activationForm . .ProfileID .Tab)}}
-    {{else}}
-    <span class="pill good">Active</span>
+  <div class="release-identity">
+    {{if not $home}}
+      {{if and .Profiles .Configured .ProfileID}}
+        {{if .ViewingInactive}}
+          {{template "activate-release" (activationForm . .ProfileID .Tab)}}
+        {{else}}
+          <span class="active-release-status">Active release</span>
+        {{end}}
+      {{end}}
+      <h1>{{if .Configured}}ACS {{.Snapshot.Config.Version}}{{else if .ProfileID}}Unconfigured release{{else}}{{.Title}}{{end}}</h1>
+      {{if .Configured}}<code>{{.Snapshot.Config.Branch}}</code>{{end}}
     {{end}}
-  {{end}}
+  </div>
   {{if and (not $home) (not .ViewingInactive) (or .Configured (not .Profiles))}}
   <details data-fold-key="write-mode" name="header-menu" class="header-menu">
     <summary>Write mode · {{if not .Snapshot.WritesEnabled}}Read-only{{else if .Snapshot.Interactive}}Interactive{{if .Snapshot.RequirePRLabel}} · Only labeled{{end}}{{else if .Snapshot.RequirePRLabel}}Only labeled{{else}}Full auto{{end}}</summary>
