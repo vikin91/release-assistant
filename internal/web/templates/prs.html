@@ -68,7 +68,7 @@
                 {{if $.Snapshot.RequirePRLabel}}{{template "pr-label-badge" .PR}}{{end}}
                 <div class="pr-meta">
                   {{template "pr-identity-summary" .PR}}{{if not .PR.CreatedAt.IsZero}} · created {{prAge .PR.CreatedAt}}{{end}}{{if not .PR.UpdatedAt.IsZero}} · updated {{prAge .PR.UpdatedAt}}{{end}}
-                  {{if $confirmedPinning}} · <a class="pill yes" href="{{profilePage $.ProfileID "acs-prs"}}#pinning-details" data-open-section>Confirmed pinning PR</a>{{end}}
+                  {{if $confirmedPinning}} · <a class="pill yes" href="{{profilePage $.ProfileID "acs-prs"}}#pinning-details" data-open-section>Pinning PR</a>{{end}}
                   {{if eq (truth $row.MergeStatus) "yes"}}<span class="pill yes">Ready to merge</span>
                   {{else if eq (truth $row.MergeStatus) "no"}}<span class="pill no">Merge blocked</span>{{end}}
                 </div>
@@ -115,7 +115,7 @@
         </tbody>
       </table>
         {{if not .PRs}}<p class="muted pr-list-no-observations">No open PR observations. New PRs continue to appear as discovery refreshes.</p>{{end}}
-        {{if .MergedPRs}}<details class="merged-prs" data-fold-key="merged-prs:{{.Repository.Source.Repo}}"><summary>Included PRs merged ({{len .MergedPRs}})</summary><ol>{{range .MergedPRs}}<li><a aria-describedby="new-tab-description" href="{{url .URL}}" target="_blank" rel="noreferrer">#{{.Target.PR}} {{.Title}}</a>{{if eq .Target $.Snapshot.Config.PinningTarget}} · <a class="pill yes" href="/?tab=acs-prs#pinning-details" data-open-section>Confirmed pinning PR</a>{{end}}{{if not .Evidence.Fresh}} · <span class="unknown">last observed merged</span>{{end}}</li>{{end}}</ol></details>{{end}}
+        {{if .MergedPRs}}<details class="merged-prs" data-fold-key="merged-prs:{{.Repository.Source.Repo}}"><summary>Included PRs merged ({{len .MergedPRs}})</summary><ol>{{range .MergedPRs}}<li><a aria-describedby="new-tab-description" href="{{url .URL}}" target="_blank" rel="noreferrer">#{{.Target.PR}} {{.Title}}</a>{{if eq .Target $.Snapshot.Config.PinningTarget}} · <a class="pill yes" href="/?tab=acs-prs#pinning-details" data-open-section>Pinning PR</a>{{end}}{{if not .Evidence.Fresh}} · <span class="unknown">last observed merged</span>{{end}}</li>{{end}}</ol></details>{{end}}
     {{end}}
     </details>
   </section>
