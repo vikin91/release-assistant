@@ -37,8 +37,13 @@ func TestReadComponentTagRange(t *testing.T) {
 		"tag and branch diverged":                {comparison: `{"status":"diverged","ahead_by":2}`, wantError: true},
 	} {
 		t.Run(name, func(t *testing.T) {
+			announced := false
 			client := New("https://api.github.test", "", &http.Client{Transport: fakeTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				switch strings.TrimPrefix(r.URL.Path, "/repos/acme/collector") {
+				path := strings.TrimPrefix(r.URL.Path, "/repos/acme/collector")
+				if strings.HasSuffix(path, "/pulls") && !announced {
+					t.Error("PR lookup started before the comparison was published")
+				}
+				switch path {
 				case "/compare/selected...head":
 					fmt.Fprint(w, tc.comparison)
 				case "/commits/first/pulls":
@@ -61,7 +66,15 @@ func TestReadComponentTagRange(t *testing.T) {
 				}
 			})}})
 			source := release.Source{Name: "collector", Repo: "acme/collector", Branch: "release-3.24", Stream: "3.24"}
-			result, err := client.ReadComponentTagRange(t.Context(), source, "selected", "head")
+			result, err := client.ReadComponentTagRange(t.Context(), source, "selected", "head", func(progress release.CommitRange) {
+				announced = true
+				if progress.Ahead != tc.ahead || progress.CompareURL == "" || len(progress.PRs) != 0 {
+					t.Errorf("unexpected comparison progress: %+v", progress)
+				}
+			})
+			if announced != (tc.ahead > 0) {
+				t.Errorf("comparison progress announced = %t with %d verified commits", announced, tc.ahead)
+			}
 			var numbers []int
 			for _, pr := range result.PRs {
 				numbers = append(numbers, pr.Number)

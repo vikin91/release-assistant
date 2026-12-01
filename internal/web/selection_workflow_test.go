@@ -37,6 +37,10 @@ func TestComponentTagDetailsShowChangesSinceSelection(t *testing.T) {
 			details: app.ComponentTagDetails{Range: release.CommitRange{CompareURL: compareURL}},
 			tag:     "3.25.1", want: []string{"No merged PRs in this comparison."}, wantCount: ">0 commits</a> are on top of the selected tag.",
 		},
+		"loading merged PRs": {
+			details: app.ComponentTagDetails{Range: release.CommitRange{Ahead: 1, CompareURL: compareURL}, PRsLoading: true},
+			tag:     "3.25.1", want: []string{"Loading merged PRs…"}, wantCount: ">1 commit</a> is on top of the selected tag.",
+		},
 		"partially available range": {
 			details: app.ComponentTagDetails{Range: release.CommitRange{Ahead: 1, CompareURL: compareURL}, RangeError: "GitHub unavailable"},
 			tag:     "3.25.1", want: []string{"PR list unavailable.", "Some PR links are unavailable."}, wantCount: ">1 commit</a> is on top of the selected tag.",
@@ -79,6 +83,9 @@ func TestComponentTagDetailsShowChangesSinceSelection(t *testing.T) {
 			}
 			if strings.Contains(details, "Next retry") != !tc.details.NextRetry.IsZero() {
 				t.Error("retry time visibility must follow scheduling evidence")
+			}
+			if tc.details.PRsLoading && (strings.Contains(details, "No merged PRs") || strings.Contains(details, "PR list unavailable")) {
+				t.Error("a pending lookup must only show the loading status")
 			}
 			for _, unwanted := range []string{"Future tag fix", "Coverage unverified", "Tag commit", "check the log", "ACS pin"} {
 				if strings.Contains(details, unwanted) {

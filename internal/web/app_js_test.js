@@ -744,6 +744,25 @@ test("refreshes the dashboard promptly while Konflux health is unverified", asyn
   assert.equal(page.timeouts[0].delay, 60_000);
 });
 
+test("refreshes component releases on open and follows an in-progress lookup", async () => {
+  const initial = workflowPage();
+  const page = dashboardPage(initial);
+  page.start();
+  await new Promise(setImmediate);
+  assert.equal(page.timeouts[0].delay, 60_000);
+
+  const loading = workflowPage("component-releases");
+  loading.body.dataset.loading = "true";
+  page.updateTo(loading);
+  page.document.emit("click", { target: initial.tabs[1], preventDefault() {} });
+  await new Promise(setImmediate);
+  assert.equal(page.timeouts.at(-1).delay, 1_000);
+
+  page.updateTo(workflowPage("component-releases"));
+  await page.timeouts.pop()();
+  assert.equal(page.timeouts.at(-1).delay, 5_000);
+});
+
 test("serializes requests, pauses while hidden, and discards a response after form submission", async () => {
   let respond;
   let requests = 0;

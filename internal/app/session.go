@@ -787,7 +787,9 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	}
 	x.ComponentTagDetails = make(map[string]ComponentTagDetails, len(c.Components))
 	for _, source := range c.Components {
-		x.ComponentTagDetails[source.Name] = s.componentTagDetails(work, source, active)
+		details := s.componentTagDetails(work, source, active)
+		x.ComponentTagDetails[source.Name] = details
+		x.Loading = x.Loading || (active && details.PRsLoading)
 	}
 	for _, r := range work.repos {
 		x.ManualRetries = append(x.ManualRetries, work.currentManualRetries(r, active && s.options.CIPlanner != nil)...)

@@ -182,10 +182,18 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 	return repository, nil
 }
 
-func (f *browserFixture) ReadComponentTagRange(_ context.Context, source release.Source, tagSHA, headSHA string) (release.CommitRange, error) {
+func (f *browserFixture) ReadComponentTagRange(ctx context.Context, source release.Source, tagSHA, headSHA string, progress func(release.CommitRange)) (release.CommitRange, error) {
 	comparison := release.CommitRange{CompareURL: "https://github.com/" + source.Repo + "/compare/" + tagSHA + "..." + headSHA}
 	if source.Name == "fact" && tagSHA == "fact-tag" && headSHA == "fact-next" {
 		comparison.Ahead = 1
+		if progress != nil {
+			progress(comparison)
+		}
+		select {
+		case <-ctx.Done():
+			return comparison, ctx.Err()
+		case <-time.After(8 * time.Second):
+		}
 		comparison.PRs = []release.CandidatePR{{Number: 101, Title: "Fixture: release fix", URL: "https://example.com/pr101"}}
 	}
 	return comparison, nil

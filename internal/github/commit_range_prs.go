@@ -32,8 +32,8 @@ type (
 	}
 )
 
-// ReadComponentTagRange compares a selected tag commit with the observed branch head and finds merged PRs.
-func (c *Client) ReadComponentTagRange(ctx context.Context, src release.Source, tagSHA, headSHA string) (release.CommitRange, error) {
+// ReadComponentTagRange reports the verified count to progress before looking up merged PRs.
+func (c *Client) ReadComponentTagRange(ctx context.Context, src release.Source, tagSHA, headSHA string, progress func(release.CommitRange)) (release.CommitRange, error) {
 	result := release.CommitRange{CompareURL: "https://github.com/" + src.Repo + "/compare/" + tagSHA + "..." + headSHA}
 	if tagSHA == headSHA {
 		return result, nil
@@ -53,6 +53,9 @@ func (c *Client) ReadComponentTagRange(ctx context.Context, src release.Source, 
 		return release.CommitRange{}, fmt.Errorf("the selected tag is not on %s", src.Branch)
 	}
 	result.Ahead = ahead
+	if ahead > 0 && progress != nil {
+		progress(result)
+	}
 	associations, err := c.readRangePRs(ctx, src, endpoint, tagSHA, comparison, ahead)
 	result.PRs, result.CommitsWithoutPR = associations.prs, associations.commitsWithoutPR
 	return result, err

@@ -13,12 +13,12 @@ type (
 	// ComponentTagDetails holds display evidence for the selected tag and its branch comparison.
 	ComponentTagDetails struct {
 		Range                                                         release.CommitRange
-		RangeHistorical                                               bool
+		RangeHistorical, PRsLoading                                   bool
 		DiscoveryError, VerificationError, SelectionError, RangeError string
 		NextRetry                                                     time.Time
 	}
 	componentTagRangeReader interface {
-		ReadComponentTagRange(context.Context, release.Source, string, string) (release.CommitRange, error)
+		ReadComponentTagRange(context.Context, release.Source, string, string, func(release.CommitRange)) (release.CommitRange, error)
 	}
 	componentTagRange struct {
 		tag, tagSHA, headSHA string
@@ -27,6 +27,7 @@ type (
 		span       componentTagRange
 		comparison release.CommitRange
 		err        string
+		pending    bool
 	}
 )
 
@@ -46,24 +47,40 @@ func (s *Session) refreshComponentTagHistory(ctx context.Context, generation, re
 		return nil
 	}
 	s.mu.Lock()
-	span := s.componentTagSpan(s.repos[source.Name])
-	previous := s.componentTagHistory[source.Name]
-	current := generation == s.generation && revision == s.workRevision
+	work := s.releaseWork
+	span := work.componentTagSpan(work.repos[source.Name])
+	previous := work.componentTagHistory[source.Name]
+	current := func() bool {
+		return generation == s.generation && revision == s.workRevision && !canceled(ctx) &&
+			span == work.componentTagSpan(work.repos[source.Name])
+	}
+	start := current() && span.tag != "" && (previous.span != span || previous.err != "")
 	s.mu.Unlock()
-	if !current || span.tag == "" || (previous.span == span && previous.err == "") {
+	if !start {
 		return nil
 	}
-	comparison, err := reader.ReadComponentTagRange(ctx, source, span.tagSHA, span.headSHA)
+	published := false
+	comparison, err := reader.ReadComponentTagRange(ctx, source, span.tagSHA, span.headSHA, func(progress release.CommitRange) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if current() {
+			work.componentTagHistory[source.Name] = componentTagHistory{span: span, comparison: progress, pending: true}
+			published = true
+		}
+	})
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if generation != s.generation || revision != s.workRevision || canceled(ctx) || span != s.componentTagSpan(s.repos[source.Name]) {
+	if !current() {
+		if history := work.componentTagHistory[source.Name]; published && history.pending && history.span == span {
+			work.componentTagHistory[source.Name] = previous
+		}
 		return nil
 	}
 	history := componentTagHistory{span: span, comparison: comparison}
 	if err != nil {
 		history.err = err.Error()
 	}
-	s.componentTagHistory[source.Name] = history
+	work.componentTagHistory[source.Name] = history
 	s.recordReadResult(release.Target{Repo: source.Repo, Tag: span.tag}, "tag-history", history.err, "commits after "+span.tag)
 	if err != nil {
 		return fmt.Errorf("reading commits after %s: %w", span.tag, err)
@@ -86,6 +103,7 @@ func (s *Session) componentTagDetails(work *releaseWork, source release.Source, 
 		details.Range.PRs = slices.Clone(history.comparison.PRs)
 		details.Range.CommitsWithoutPR = slices.Clone(history.comparison.CommitsWithoutPR)
 		details.RangeHistorical = !repo.Evidence.Fresh() || details.DiscoveryError != ""
+		details.PRsLoading = history.pending
 		details.RangeError = history.err
 	}
 	if !active || (details.DiscoveryError == "" && details.RangeError == "") {

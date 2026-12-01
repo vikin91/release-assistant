@@ -75,7 +75,8 @@
             <summary>Details</summary>
             {{if .CurrentTag}}
               <h4>PRs merged since the selected tag</h4>
-              {{if $details.Range.PRs}}{{template "release-range-prs" $details.Range.PRs}}
+              {{if $details.PRsLoading}}<p class="muted" role="status">Loading merged PRs…</p>
+              {{else if $details.Range.PRs}}{{template "release-range-prs" $details.Range.PRs}}
               {{else if and $details.Range.CompareURL (not $details.RangeError)}}<p class="muted">No merged PRs in this comparison.</p>
               {{else}}<p class="muted">PR list unavailable.</p>{{end}}
               {{template "release-range-unassociated-commits" $details.Range.CommitsWithoutPR}}

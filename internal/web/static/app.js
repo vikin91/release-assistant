@@ -22,7 +22,8 @@ document.addEventListener("DOMContentLoaded", () => {
   } catch {}
 
   let restoreLogOnOpen;
-  let refreshQueueOnOpen;
+  let refreshDashboardNow;
+  const hasShortRefresh = (tab) => tab === "retest-queue" || tab === "component-releases";
   let activeTab = document.body.dataset.activeTab || "component-prs";
   const tabURL = (tab) => profile ? `/?release=${encodeURIComponent(profile)}&tab=${tab}` : `/?tab=${tab}`;
   const tabKey = `release-assistant:tab:${appSession}:${profile}`;
@@ -42,7 +43,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const openingComponent = current.dataset.componentPrTab !== undefined && activeTab !== tab;
     const openingLog = tab === "activity" && activeTab !== tab;
-    const openingQueue = tab === "retest-queue" && activeTab !== tab;
+    const refreshOnOpen = activeTab !== tab && hasShortRefresh(tab);
     activeTab = tab;
     document.body.dataset.activeTab = tab;
     for (const link of links) {
@@ -52,7 +53,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     for (const panel of document.querySelectorAll("[data-workflow-panel]")) panel.hidden = panel.dataset.workflowPanel !== tab;
     if (openingLog) restoreLogOnOpen?.();
-    if (openingQueue) refreshQueueOnOpen?.();
+    if (refreshOnOpen) refreshDashboardNow?.();
     // Shared forms return to the activity the reader is using.
     for (const input of document.querySelectorAll("#configuration-panel input[name=tab], #retry-settings input[name=tab], .release-activation input[name=tab]")) input.value = tab;
     if (profile) {
@@ -447,7 +448,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     retestRevision++;
     filterRetests();
-    refreshQueueOnOpen();
+    refreshDashboardNow();
   };
   document.addEventListener("submit", (event) => {
     const form = event.target;
@@ -568,11 +569,11 @@ document.addEventListener("DOMContentLoaded", () => {
       dashboardRefreshing = false;
       const { loading, konfluxHealth } = document.body.dataset;
       const regularDelay = konfluxHealth === "unverified" ? 30_000 : 60_000;
-      const delay = loading === "true" || konfluxHealth === "pending" ? 1_000 : activeTab === "retest-queue" ? 5_000 : regularDelay;
+      const delay = loading === "true" || konfluxHealth === "pending" ? 1_000 : hasShortRefresh(activeTab) ? 5_000 : regularDelay;
       dashboardTimer = window.setTimeout(refreshDashboard, revision === retestRevision ? delay : 0);
     }
   };
-  refreshQueueOnOpen = () => {
+  refreshDashboardNow = () => {
     window.clearTimeout(dashboardTimer);
     refreshDashboard();
   };
