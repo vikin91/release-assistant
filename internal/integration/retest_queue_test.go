@@ -206,7 +206,7 @@ func TestRetestQueueShowsBlockedCommentsAcrossWriteModes(t *testing.T) {
 			if test.writes && test.interactive {
 				wantDisabled = len(items)
 			}
-			if count := strings.Count(body, `<button type="submit" disabled>Send</button>`); count != wantDisabled {
+			if count := strings.Count(body, `<button type="submit" disabled data-retest-unavailable>Send</button>`); count != wantDisabled {
 				t.Errorf("disabled Send controls = %d, want %d", count, wantDisabled)
 			}
 			if !test.writes && strings.Contains(body, `name="kind" value="queue-send"`) {
@@ -389,9 +389,27 @@ func TestPRQueueSendsBatchAndLeavesStandaloneJob(t *testing.T) {
 	if status := browser.postAction(t.Context(), "", "queue-send-batch", first.ID, standalone.ID).Code; status != http.StatusConflict || len(fixture.posted) != 0 {
 		t.Fatalf("batch containing a standalone job returned %d and posted %q", status, fixture.posted)
 	}
-	if status := browser.postAction(t.Context(), "", "queue-send-batch", first.ID, second.ID).Code; status != http.StatusSeeOther ||
-		!slices.Equal(fixture.posted, []string{first.Payload + "\n" + second.Payload}) {
-		t.Fatalf("batch returned %d and posted %q", status, fixture.posted)
+	rejected := browser.postAction(t.Context(), "application/json", "queue-send-batch", first.ID, standalone.ID)
+	var rejection map[uint64]string
+	if err := json.Unmarshal(rejected.Body.Bytes(), &rejection); rejected.Code != http.StatusOK || err != nil {
+		t.Fatalf("rejected batch response %d: %s", rejected.Code, rejected.Body)
+	}
+	if len(rejection) != 2 || !strings.Contains(rejection[standalone.ID], "cannot be sent now") ||
+		rejection[first.ID] != rejection[standalone.ID] || len(fixture.posted) != 0 {
+		t.Fatalf("rejected batch results %v and comments %q", rejection, fixture.posted)
+	}
+	accepted := browser.postAction(t.Context(), "application/json", "queue-send-batch", first.ID, second.ID)
+	var results map[uint64]string
+	if err := json.Unmarshal(accepted.Body.Bytes(), &results); accepted.Code != http.StatusOK || err != nil {
+		t.Fatalf("batch response %d: %s", accepted.Code, accepted.Body)
+	}
+	if len(results) != 2 || !slices.Equal(fixture.posted, []string{first.Payload + "\n" + second.Payload}) {
+		t.Fatalf("batch results %v and comments %q", results, fixture.posted)
+	}
+	for _, id := range []uint64{first.ID, second.ID} {
+		if message, ok := results[id]; !ok || message != "" {
+			t.Errorf("expected success for queue item %d, got %v", id, results)
+		}
 	}
 	if remaining := session.Snapshot().RetestQueue; len(remaining) != 1 || remaining[0].ID != standalone.ID {
 		t.Fatalf("expected only the standalone job, got %+v", remaining)

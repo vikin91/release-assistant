@@ -16,23 +16,24 @@
       <thead><tr><th scope="col">ID</th><th scope="col">Request</th><th scope="col">Actions</th></tr></thead>
       {{range .Groups}}{{$group := .}}
         <tbody aria-labelledby="retests-{{.Target}}" data-retest-group="{{.Target.Repo}} {{.Label}} {{.Title}} {{.Branch}}" data-live-key="retest-target:{{.Target}}">
-          <tr><th id="retests-{{.Target}}" class="retest-target" scope="rowgroup" colspan="3">
+          <tr data-retest-header data-live-key="retest-header:{{.Target}}"><th id="retests-{{.Target}}" class="retest-target" scope="rowgroup" colspan="3">
             <div class="section-heading">
               <div>
                 <a href="{{url .URL}}" target="_blank" rel="noreferrer" aria-describedby="new-tab-description">{{.Label}}</a>
                 <span class="muted">· {{.Target.Repo}}{{with .Title}} · {{.}}{{end}}{{with .Branch}} · {{.}}{{end}}</span>
               </div>
               {{if and $.Snapshot.WritesEnabled $.Snapshot.Interactive (ge (len .BatchIDs) 2)}}
-                <form method="post" action="{{profileAction $.ProfileID}}">
+                <form method="post" action="{{profileAction $.ProfileID}}" data-retest-send-batch>
                   {{template "retest-form-fields" $}}
                   <input type="hidden" name="kind" value="queue-send-batch">
                   {{range .BatchIDs}}
                     <input type="hidden" name="queue_id" value="{{.}}" data-live-key="batch-queue-id:{{.}}">
                   {{end}}
-                  <button type="submit" class="button-primary">Send all in one comment</button>
+                  <button type="submit" class="button-primary"><span data-retest-batch-label>Send all in one comment</span><span data-retest-batch-sending hidden>Sending…</span></button>
                 </form>
               {{end}}
             </div>
+            <small class="retest-job error-text" data-retest-batch-result data-live-preserve role="status"></small>
           </th></tr>
           {{range .Items}}
             <tr data-live-key="retest:{{.ID}}" data-retest-row="{{.ID}} {{.Job}} {{.Payload}}" class="copyable-text">
@@ -55,7 +56,7 @@
                       {{template "retest-form-fields" $}}
                       <input type="hidden" name="kind" value="queue-send">
                       <input type="hidden" name="queue_id" value="{{.ID}}">
-                      <button type="submit"{{if or .Sending .Blocked}} disabled{{end}}>Send</button>
+                      <button type="submit"{{if or .Sending .Blocked}} disabled data-retest-unavailable{{end}}>Send</button>
                     </form>
                   {{else if and (eq .Kind "konflux") (not $.Snapshot.WritesEnabled)}}
                     <button type="button" disabled aria-describedby="retest-blocker-{{.ID}}">Send</button>

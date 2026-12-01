@@ -124,12 +124,15 @@ func TestRetestQueueBatchListsOnlySendablePRCommands(t *testing.T) {
 	snapshot := app.Snapshot{Config: config, Interactive: true, WritesEnabled: true, RetestQueue: items}
 	body := newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t)
 	header := between(t, body, "PR #17", "</th></tr>")
-	if strings.Count(header, `name="queue_id"`) != 2 || !strings.Contains(header, "Send all in one comment") {
+	if strings.Count(header, `name="queue_id"`) != 2 || !strings.Contains(header, "data-retest-send-batch") {
 		t.Fatalf("unexpected batch form: %s", header)
 	}
 	for _, field := range []string{
 		`name="queue_id" value="1" data-live-key="batch-queue-id:1"`,
 		`name="queue_id" value="2" data-live-key="batch-queue-id:2"`,
+		`data-retest-batch-label>Send all in one comment</span>`,
+		`data-retest-batch-sending hidden>Sending…</span>`,
+		`data-retest-batch-result data-live-preserve role="status"`,
 	} {
 		if !strings.Contains(header, field) {
 			t.Errorf("batch form is missing %q: %s", field, header)

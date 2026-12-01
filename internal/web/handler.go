@@ -249,15 +249,15 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "form token is invalid", http.StatusForbidden)
 		return
 	}
-	if r.PostForm.Get("kind") == "queue-send" && r.Header.Get("Accept") == "application/json" {
-		s.sendQueue(w, r)
-		return
-	}
 	profileID := r.PostForm.Get("profile")
 	if profileID == "" {
 		profileID = r.URL.Query().Get("release")
 	}
 	kind := r.PostForm.Get("kind")
+	if (kind == "queue-send" || kind == "queue-send-batch") && r.Header.Get("Accept") == "application/json" {
+		s.sendQueue(w, r, profileID)
+		return
+	}
 	page := s.makePage("", "", profileID, r.PostForm.Get("tab"), kind == "configure")
 	snapshot := page.Snapshot
 	current := snapshot.Config
@@ -354,38 +354,50 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 }
 
 // sendQueue dispatches only the IDs captured by the click, with a result for each row.
-func (s *server) sendQueue(w http.ResponseWriter, r *http.Request) {
+func (s *server) sendQueue(w http.ResponseWriter, r *http.Request, profileID string) {
 	action, err := parseAction(r, release.Config{})
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	ids := make(map[uint64]struct{}, len(r.PostForm["queue_id"]))
-	for _, value := range r.PostForm["queue_id"] {
-		id, err := strconv.ParseUint(value, 10, 64)
-		if err != nil || id == 0 {
-			http.Error(w, "a valid queue item ID is required", http.StatusBadRequest)
-			return
+	values := r.PostForm["queue_id"]
+	results := make(map[uint64]string, len(values))
+	apply := func(a app.Action) string {
+		if err := s.app.Apply(r.Context(), a); err != nil {
+			return err.Error()
 		}
-		ids[id] = struct{}{}
+		return ""
 	}
-	results := make(map[uint64]string, len(ids))
-	var sends sync.WaitGroup
-	var resultsMu sync.Mutex
-	for id := range ids {
-		sends.Go(func() {
-			a := action
-			a.QueueID = id
-			var message string
-			if err := s.app.Apply(r.Context(), a); err != nil {
-				message = err.Error()
-			}
-			resultsMu.Lock()
+	if action.Kind == "queue-send-batch" {
+		action.ProfileID = profileID
+		message := apply(action)
+		for _, id := range action.QueueIDs {
 			results[id] = message
-			resultsMu.Unlock()
-		})
+		}
+	} else {
+		ids := make(map[uint64]struct{}, len(values))
+		for _, value := range values {
+			id, err := strconv.ParseUint(value, 10, 64)
+			if err != nil || id == 0 {
+				http.Error(w, "a valid queue item ID is required", http.StatusBadRequest)
+				return
+			}
+			ids[id] = struct{}{}
+		}
+		var sends sync.WaitGroup
+		var resultsMu sync.Mutex
+		for id := range ids {
+			sends.Go(func() {
+				a := action
+				a.QueueID = id
+				message := apply(a)
+				resultsMu.Lock()
+				results[id] = message
+				resultsMu.Unlock()
+			})
+		}
+		sends.Wait()
 	}
-	sends.Wait()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(results)
@@ -652,7 +664,7 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 			return a, fmt.Errorf("advisory identity is missing")
 		}
 	case "queue-send-batch":
-		for _, value := range form["queue_id"] {
+		for _, value := range r.PostForm["queue_id"] {
 			id, err := strconv.ParseUint(value, 10, 64)
 			if err != nil || id == 0 {
 				return a, fmt.Errorf("a valid queue item ID is required")

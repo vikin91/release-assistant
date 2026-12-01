@@ -185,7 +185,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   const retestSearch = document.getElementById("retest-search");
   const retestFilterKey = `release-assistant:retest-search:${document.body.dataset.session}`;
-  let updateRetestSendAll;
+  let updateRetestControls;
   const filterRetests = () => {
     if (!retestSearch) return;
     document.getElementById("retest-filter").hidden = false;
@@ -210,7 +210,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
     const emptySearch = document.getElementById("retest-no-matches");
     if (emptySearch) emptySearch.hidden = visible || query === "";
-    updateRetestSendAll?.();
+    updateRetestControls?.();
   };
   if (retestSearch) {
     try { retestSearch.value = window.sessionStorage.getItem(retestFilterKey) || ""; } catch {}
@@ -367,24 +367,53 @@ document.addEventListener("DOMContentLoaded", () => {
   let submitting = false;
   let retestRevision = 0;
   const pendingRetests = new Set();
+  const pendingRetestBatches = new Set();
+  const retestID = (form) => form.querySelector('input[name="queue_id"]').value;
+  const batchPending = (node) => pendingRetestBatches.has(node.closest("[data-retest-group]")?.dataset.liveKey);
+  const batchRetestForms = (form) => {
+    const group = form.closest("[data-retest-group]");
+    const rowForms = group.querySelectorAll("[data-retest-send]");
+    const formsByID = new Map(Array.from(rowForms, (rowForm) => [retestID(rowForm), rowForm]));
+    return Array.from(form.querySelectorAll('input[name="queue_id"]'), (input) => formsByID.get(input.value));
+  };
   const eligibleRetestForms = () => Array.from(dashboard.querySelectorAll("[data-retest-send]"))
     .filter((form) => !form.closest("[hidden]") && !form.querySelector("button").disabled);
-  updateRetestSendAll = () => {
+  updateRetestControls = () => {
+    for (const form of dashboard.querySelectorAll("[data-retest-send]")) {
+      const button = form.querySelector("button");
+      const row = form.closest("[data-retest-row]");
+      button.disabled = button.hasAttribute("data-retest-unavailable") || pendingRetests.has(row.dataset.liveKey) || batchPending(form);
+    }
+    for (const form of dashboard.querySelectorAll("[data-retest-send-batch]")) {
+      const pending = batchPending(form);
+      form.querySelector("button").disabled = pending || batchRetestForms(form)
+        .some((rowForm) => !rowForm || rowForm.querySelector("button").disabled);
+      form.querySelector("[data-retest-batch-label]").hidden = pending;
+      form.querySelector("[data-retest-batch-sending]").hidden = !pending;
+    }
     const button = document.getElementById("retest-send-all");
     if (!button) return;
     button.hidden = false;
     button.disabled = eligibleRetestForms().length === 0;
   };
-  updateRetestSendAll();
+  updateRetestControls();
 
-  const sendRetests = async (forms) => {
+  const sendRetests = async (forms, batchForm) => {
     if (!forms.length) return;
-    const data = new URLSearchParams(new FormData(forms[0]));
-    data.delete("queue_id");
+    const requestForm = batchForm || forms[0];
+    const data = new URLSearchParams(new FormData(requestForm));
+    const batchGroup = batchForm?.closest("[data-retest-group]");
+    const batchResult = batchGroup?.querySelector("[data-retest-batch-result]");
+    if (batchGroup) {
+      pendingRetestBatches.add(batchGroup.dataset.liveKey);
+      batchResult.textContent = "";
+    } else {
+      data.delete("queue_id");
+    }
     const rows = forms.map((form) => {
       const row = form.closest("[data-retest-row]");
-      const id = form.querySelector('input[name="queue_id"]').value;
-      data.append("queue_id", id);
+      const id = retestID(form);
+      if (!batchForm) data.append("queue_id", id);
       pendingRetests.add(row.dataset.liveKey);
       const buttons = Array.from(row.querySelectorAll("button:not(:disabled)"));
       for (const button of buttons) button.disabled = true;
@@ -392,23 +421,27 @@ document.addEventListener("DOMContentLoaded", () => {
       row.querySelector("[data-retest-result]").textContent = "";
       return { row, id, buttons };
     });
-    updateRetestSendAll();
+    updateRetestControls();
     let results;
     try {
-      const response = await fetch(forms[0].getAttribute("action"), {
+      const response = await fetch(requestForm.getAttribute("action"), {
         method: "POST", headers: { Accept: "application/json" }, body: data,
       });
       if (!response.ok) throw new Error("Queue request failed");
       results = await response.json();
     } catch {}
+    const unknownResult = "Could not confirm the result. Check the Queue log before retrying.";
+    if (batchGroup) {
+      pendingRetestBatches.delete(batchGroup.dataset.liveKey);
+      batchResult.textContent = results?.[rows[0].id] ?? unknownResult;
+    }
     for (const { row, id, buttons } of rows) {
       pendingRetests.delete(row.dataset.liveKey);
       if (results?.[id] === "") {
         row.remove();
       } else {
         row.querySelector("[data-retest-sending]").hidden = true;
-        row.querySelector("[data-retest-result]").textContent = results?.[id] ||
-          "Could not confirm the result. Check the Queue log before retrying.";
+        if (!batchForm) row.querySelector("[data-retest-result]").textContent = results?.[id] || unknownResult;
         for (const button of buttons) button.disabled = false;
       }
     }
@@ -418,7 +451,10 @@ document.addEventListener("DOMContentLoaded", () => {
   };
   document.addEventListener("submit", (event) => {
     const form = event.target;
-    if (form.matches?.("[data-retest-send]")) {
+    if (form.matches?.("[data-retest-send-batch]")) {
+      event.preventDefault();
+      if (!form.querySelector("button").disabled) void sendRetests(batchRetestForms(form), form);
+    } else if (form.matches?.("[data-retest-send]")) {
       event.preventDefault();
       if (!form.querySelector("button").disabled) void sendRetests([form]);
     } else {
@@ -447,7 +483,8 @@ document.addEventListener("DOMContentLoaded", () => {
       if (current.nodeValue !== incoming.nodeValue) current.nodeValue = incoming.nodeValue;
       return;
     }
-    if (current.hasAttribute("data-live-preserve") || pendingRetests.has(current.dataset.liveKey)) return;
+    if (current.hasAttribute("data-live-preserve") || pendingRetests.has(current.dataset.liveKey) ||
+        (current.hasAttribute("data-retest-header") && batchPending(current))) return;
     const keepInput = current.tagName === "INPUT" && editedControls.has(current) && !incoming.disabled;
     const value = current.value;
     const checked = current.checked;

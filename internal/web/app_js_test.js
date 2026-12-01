@@ -95,10 +95,9 @@ function makePage({ sections = [], storage = new Map(), session = "session:1", h
         FormData: class {
           constructor(form) { return form.querySelectorAll('input[type="hidden"]').map(({ name, value }) => [name, value]); }
         },
-        fetch: (url, options) => ({
-          "/activity": fetchActivity,
-          "/action": fetchQueue,
-        }[url] || fetchDashboard)(url, options),
+        fetch: (url, options) => (
+          url === "/activity" ? fetchActivity : options.method === "POST" ? fetchQueue : fetchDashboard
+        )(url, options),
         DOMParser: class { parseFromString(text) { return parseDashboard(text); } },
       });
       document.emit("DOMContentLoaded");
@@ -563,48 +562,122 @@ test("keeps the queue search and row identities across a live refresh", async ()
   assert.equal(page.document.getElementById("retest-no-matches").hidden, true);
 });
 
-test("Send all in one comment submits every retry ID after a live refresh", async () => {
-  const ids = ["3", "4", "5"];
-  const queue = () => livePage({ activeTab: "retest-queue", children: [
-    domNode("FORM", { method: "post", action: "/action" }, [
-      domNode("INPUT", { type: "hidden", name: "kind", value: "queue-send-batch" }),
-      ...ids.map((id) => domNode("INPUT", {
-        type: "hidden", name: "queue_id", value: id, "data-live-key": `batch-queue-id:${id}`,
-      })),
-      domNode("BUTTON", { type: "submit" }),
-    ]),
-  ] });
-  const page = dashboardPage(queue());
-  page.updateTo(queue());
-  page.start();
-  await new Promise(setImmediate);
-
-  const [form] = page.document.querySelectorAll("[method]");
-  page.document.emit("submit", {
-    target: form,
-    preventDefault() { assert.fail("expected the browser to submit the batch form"); },
-  });
-  const body = new URLSearchParams(form.querySelectorAll('input[type="hidden"]').map(({ name, value }) => [name, value]));
-  assert.equal(body.get("kind"), "queue-send-batch");
-  assert.deepEqual(body.getAll("queue_id"), ids);
-});
-
-test("Send all captures visible eligible rows and leaves independent sends running", async () => {
-  const row = (id, title, disabled = false) => domNode("TR", {
+function retestRow(id, title, disabled = false) {
+  return domNode("TR", {
     "data-live-key": `retest:${id}`, "data-retest-row": `${id} ${title}`,
   }, [
     domNode("SMALL", { "data-retest-sending": "", hidden: "" }),
     domNode("SMALL", { "data-retest-result": "", "data-live-preserve": "" }),
     domNode("FORM", { action: "/action", "data-retest-send": "" }, [
       domNode("INPUT", { type: "hidden", name: "queue_id", value: id }),
-      domNode("BUTTON", disabled ? { disabled: "" } : {}),
+      domNode("BUTTON", disabled ? { disabled: "", "data-retest-unavailable": "" } : {}),
     ]),
   ]);
+}
+
+test("Send all in one comment submits every retry ID after refresh and locks Send for that PR", async () => {
+  const ids = ["3", "4", "5"];
+  const queue = ({ showBatch = true, included = ids, extra = [] } = {}) => livePage({ activeTab: "retest-queue", children: [
+    domNode("DIV", { id: "retest-filter", hidden: "" }, [
+      emitter(domNode("INPUT", { id: "retest-search", type: "search" })),
+      domNode("BUTTON", { id: "retest-send-all", hidden: "" }),
+    ]),
+    domNode("SECTION", { "data-retest-bucket": "" }, [
+      domNode("TBODY", { id: "batch-pr", "data-retest-group": "stackrox/stackrox PR #42", "data-live-key": "target:stackrox/stackrox#42" }, [
+        domNode("TR", { "data-retest-header": "", "data-live-key": "retest-header:stackrox/stackrox#42" }, [
+          ...(showBatch ? [domNode("FORM", { action: "/action?release=profile", "data-retest-send-batch": "" }, [
+            domNode("INPUT", { type: "hidden", name: "kind", value: "queue-send-batch" }),
+            ...ids.map((id) => domNode("INPUT", {
+              type: "hidden", name: "queue_id", value: id, "data-live-key": `batch-queue-id:${id}`,
+            })),
+            domNode("BUTTON", { type: "submit" }, [
+              domNode("SPAN", { "data-retest-batch-label": "" }),
+              domNode("SPAN", { "data-retest-batch-sending": "", hidden: "" }),
+            ]),
+          ])] : []),
+          domNode("SMALL", { "data-retest-batch-result": "", "data-live-preserve": "" }),
+        ]),
+        ...included.map((id) => retestRow(id, "included")),
+        retestRow("6", "standalone"), retestRow("7", "blocked", true), ...extra,
+      ]),
+      domNode("TBODY", { "data-retest-group": "stackrox/fact PR #42", "data-live-key": "target:stackrox/fact#42" }, [
+        retestRow("8", "another PR"),
+      ]),
+    ]),
+  ] });
+  const requests = [];
+  const page = dashboardPage(queue(), {
+    fetchQueue: (url, { body }) => new Promise((resolve) => {
+      requests.push({ url, kind: body.get("kind"), ids: body.getAll("queue_id"), resolve });
+    }),
+  });
+  page.updateTo(queue());
+  page.start();
+  await new Promise(setImmediate);
+
+  const [form] = page.document.querySelectorAll("[data-retest-send-batch]");
+  const row = (id) => page.document.querySelectorAll("[data-retest-row]").find((row) => row.dataset.liveKey === `retest:${id}`);
+  const submit = (target) => {
+    let prevented = false;
+    page.document.emit("submit", { target, preventDefault() { prevented = true; } });
+    assert.equal(prevented, true);
+  };
+  const button = form.querySelector("button");
+  const sending = form.querySelector("[data-retest-batch-sending]");
+  const batchResult = page.document.getElementById("batch-pr").querySelector("[data-retest-batch-result]");
+  submit(form);
+  assert.deepEqual(requests.map(({ url, kind, ids }) => ({ url, kind, ids })), [
+    { url: "/action?release=profile", kind: "queue-send-batch", ids },
+  ]);
+  assert.equal(button.disabled, true);
+  assert.equal(sending.hidden, false);
+  for (const id of ids) {
+    assert.equal(row(id).querySelector("button").disabled, true);
+    assert.equal(row(id).querySelector("[data-retest-sending]").hidden, false);
+  }
+  assert.equal(row("6").querySelector("button").disabled, true);
+  assert.equal(row("6").querySelector("[data-retest-sending]").hidden, true);
+  assert.equal(row("8").querySelector("button").disabled, false);
+  submit(form);
+  submit(row("6").querySelector("[data-retest-send]"));
+  assert.equal(requests.length, 1);
+  page.document.emit("click", { target: page.document.getElementById("retest-send-all") });
+  assert.deepEqual(requests[1].ids, ["8"]);
+
+  page.updateTo(queue({ showBatch: false, extra: [retestRow("9", "new job")] }));
+  await page.timeouts.shift()();
+  assert.equal(form, page.document.querySelectorAll("[data-retest-send-batch]")[0]);
+  assert.equal(button.disabled, true);
+  assert.equal(sending.hidden, false);
+  assert.equal(row("9").querySelector("button").disabled, true);
+
+  page.updateTo(queue());
+  requests[0].resolve({ ok: true, json: async () => ({ "3": "PR no longer eligible", "4": "PR no longer eligible", "5": "PR no longer eligible" }) });
+  await new Promise(setImmediate);
+  assert.equal(batchResult.textContent, "PR no longer eligible");
+  assert.equal(button.disabled, false);
+  assert.equal(sending.hidden, true);
+  assert.equal(row("3").querySelector("[data-retest-sending]").hidden, true);
+  assert.equal(row("6").querySelector("button").disabled, false);
+  assert.equal(row("7").querySelector("button").disabled, true);
+  assert.equal(row("8").querySelector("button").disabled, true);
+
+  submit(form);
+  page.updateTo(queue({ showBatch: false, included: [] }));
+  requests[2].resolve({ ok: true, json: async () => ({ "3": "", "4": "", "5": "" }) });
+  await new Promise(setImmediate);
+  assert.ok(ids.every((id) => !row(id)));
+  assert.equal(row("6").querySelector("button").disabled, false);
+  requests[1].resolve({ ok: false });
+  await new Promise(setImmediate);
+});
+
+test("Send all captures visible eligible rows and leaves independent sends running", async () => {
   const search = emitter(domNode("INPUT", { id: "retest-search", type: "search" }));
   const button = domNode("BUTTON", { id: "retest-send-all", hidden: "" });
   const rows = [
-    row("1", "included"), row("2", "included"), row("3", "included"),
-    row("4", "filtered"), row("5", "included", true),
+    retestRow("1", "included"), retestRow("2", "included"), retestRow("3", "included"),
+    retestRow("4", "filtered"), retestRow("5", "included", true),
   ];
   const group = domNode("SECTION", { "data-retest-group": "PR #42" }, rows);
   const initial = livePage({ activeTab: "retest-queue", children: [

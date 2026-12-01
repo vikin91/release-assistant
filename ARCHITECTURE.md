@@ -31,6 +31,8 @@
    any number of eligible rows in the queue without waiting for an earlier 
    send to finish. The app must do it's best to send the same request only once 
    so that a retest is not triggered while the check run is in progress.
+   **Send all in one comment** temporarily disables Send controls for the same
+   PR while the batch is in flight. Send controls for other targets stay available.
 7. **Show the result of every send.** Record each GitHub posting
    call separately. Show the target, retry, and result. Distinguish success,
    failure, and unknown delivery. Base that on API reply.
