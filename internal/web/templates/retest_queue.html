@@ -26,7 +26,9 @@
                 <form method="post" action="{{profileAction $.ProfileID}}">
                   {{template "retest-form-fields" $}}
                   <input type="hidden" name="kind" value="queue-send-batch">
-                  {{range .BatchIDs}}<input type="hidden" name="queue_id" value="{{.}}">{{end}}
+                  {{range .BatchIDs}}
+                    <input type="hidden" name="queue_id" value="{{.}}" data-live-key="batch-queue-id:{{.}}">
+                  {{end}}
                   <button type="submit" class="button-primary">Send all in one comment</button>
                 </form>
               {{end}}

@@ -563,6 +563,32 @@ test("keeps the queue search and row identities across a live refresh", async ()
   assert.equal(page.document.getElementById("retest-no-matches").hidden, true);
 });
 
+test("Send all in one comment submits every retry ID after a live refresh", async () => {
+  const ids = ["3", "4", "5"];
+  const queue = () => livePage({ activeTab: "retest-queue", children: [
+    domNode("FORM", { method: "post", action: "/action" }, [
+      domNode("INPUT", { type: "hidden", name: "kind", value: "queue-send-batch" }),
+      ...ids.map((id) => domNode("INPUT", {
+        type: "hidden", name: "queue_id", value: id, "data-live-key": `batch-queue-id:${id}`,
+      })),
+      domNode("BUTTON", { type: "submit" }),
+    ]),
+  ] });
+  const page = dashboardPage(queue());
+  page.updateTo(queue());
+  page.start();
+  await new Promise(setImmediate);
+
+  const [form] = page.document.querySelectorAll("[method]");
+  page.document.emit("submit", {
+    target: form,
+    preventDefault() { assert.fail("expected the browser to submit the batch form"); },
+  });
+  const body = new URLSearchParams(form.querySelectorAll('input[type="hidden"]').map(({ name, value }) => [name, value]));
+  assert.equal(body.get("kind"), "queue-send-batch");
+  assert.deepEqual(body.getAll("queue_id"), ids);
+});
+
 test("Send all captures visible eligible rows and leaves independent sends running", async () => {
   const row = (id, title, disabled = false) => domNode("TR", {
     "data-live-key": `retest:${id}`, "data-retest-row": `${id} ${title}`,
