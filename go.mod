@@ -4,7 +4,7 @@ go 1.26.0
 
 require (
 	github.com/vikin91/ci-retest v0.0.0-20261124205542-77ad830fbf81
-	github.com/vikin91/konflux-retest v0.5.0
+	github.com/vikin91/konflux-retest v0.6.0
 )
 
 require (
