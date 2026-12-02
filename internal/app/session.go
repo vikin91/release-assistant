@@ -192,9 +192,10 @@ type (
 		rcVulnerabilities     map[release.Target]release.RCVulnerabilities
 		branchVulnerabilities release.RCVulnerabilities
 
-		pinningSearch     pinningSearch
-		creatingPinningPR bool
-		createdPinningPR  dispatch.PinningReceipt
+		pinningSearch           pinningSearch
+		creatingPinningPR       bool
+		createdPinningPR        dispatch.PinningReceipt
+		createdPinningPreviewID string
 	}
 )
 
@@ -809,6 +810,7 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	})
 	x.Assessment = release.Assess(release.Input{Config: c, Choices: choices, Repositories: x.Repositories, Inventory: x.Inventory})
 	x.PinningPreview = pinningPreview(x, s.dispatcher.PinningAvailable(), work.creatingPinningPR)
+	x.PinningPreview.Created = work.createdPinningPreviewID != "" && x.PinningPreview.ID == work.createdPinningPreviewID
 	search := work.pinningSearch
 	if !search.checked && !search.running {
 		if match, ok := s.restoredPinningPR(work, profileID); ok {

@@ -182,7 +182,7 @@ func TestCreatePinningPR(t *testing.T) {
 				len(x.Choices.PRs) != 0 {
 				t.Fatalf("creation failed to acknowledge PR without including it: %+v", receipt)
 			}
-			if !x.PRListRefreshes["acs"].Pending || x.PinningPRSearch.Checked {
+			if !x.PinningPreview.Created || !x.PRListRefreshes["acs"].Pending || x.PinningPRSearch.Checked {
 				t.Fatal("creation should request an ordinary ACS refresh without starting a pinning search")
 			}
 			s.flushDashboards()
@@ -192,6 +192,10 @@ func TestCreatePinningPR(t *testing.T) {
 			restored := makeSession(open()).Snapshot()
 			if restored.CreatedPinningPR.Number != 0 || len(restored.PinningPreview.Reasons) == 0 {
 				t.Fatalf("restored receipt or authorization was wrong: %+v", restored.CreatedPinningPR)
+			}
+			apply(t, s, Action{Kind: "clear-tag", Component: "fact"})
+			if s.Snapshot().PinningPreview.Created {
+				t.Fatal("creation receipt applied to a different tag selection")
 			}
 		})
 	}

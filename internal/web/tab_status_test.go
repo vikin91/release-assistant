@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"release-assistant/internal/app"
+	"release-assistant/internal/dispatch"
 	"release-assistant/internal/release"
 )
 
@@ -286,26 +287,49 @@ func TestCreatePinningPRStatus(t *testing.T) {
 	}
 }
 
-func TestMatchingOpenPinningPRUpdatesBothPinningStatuses(t *testing.T) {
+func TestMatchingOpenPinningPRCompletesCreationAndLeavesMergeAction(t *testing.T) {
 	s := workflowStatusSnapshot()
 	acs := &s.Repositories[len(s.Config.Components)]
 	acs.Pins.Versions["fact"] = "3.25.0"
 	s.PinningPRSearch = app.PinningPRSearch{Checked: true, Updates: []app.PinningPRUpdate{{Number: 42, MatchesSelection: true}}}
 
-	assertTabStatus(t, s, "create-pinning-pr", tabInProgress, "Review and merge pinning PR #42")
-	assertTabStatus(t, s, "acs-prs", tabInProgress, "Review and merge pinning PR #42")
+	assertTabStatus(t, s, "create-pinning-pr", tabComplete, "Pinning PR #42 already has the selected component versions.")
+	assertTabStatus(t, s, "acs-prs", tabActionNeeded, "Review and merge pinning PR #42")
 
 	acs.PRs = []release.PR{{
 		Target: release.Target{Repo: acs.Source.Repo, PR: 42}, Base: acs.Source.Branch, State: "open", Evidence: acs.Evidence,
 	}}
 	assertTabStatus(t, s, "acs-prs", tabActionNeeded, "Decide whether to include 1 PR.")
+	pr := &acs.PRs[0]
+	s.Choices.PRs[pr.Target] = release.Included
+	pr.ChecksEvidence = acs.Evidence
+	pr.Checks = []release.Check{{Name: "CI", Required: release.Yes, Status: "in_progress"}}
+	assertTabStatus(t, s, "acs-prs", tabInProgress, "Waiting for required checks on PR #42.")
+	assertTabStatus(t, s, "create-pinning-pr", tabComplete, "Pinning PR #42 already has the selected component versions.")
 
 	s.PinningPRSearch.Updates[0].MatchesSelection = false
 	assertTabStatus(t, s, "create-pinning-pr", tabActionNeeded, "branch pins differ")
+	s.PinningPRSearch.Updates[0].Request.Changes = []release.PinChange{{Path: "FACT_VERSION", Before: "3.25.0", After: s.Choices.Tags["fact"]}}
+	assertTabStatus(t, s, "create-pinning-pr", tabActionNeeded, "Update pinning PR #42")
 
 	s.PinningPRSearch.Updates[0].MatchesSelection = true
 	acs.Pins.Versions["fact"] = s.Choices.Tags["fact"]
 	assertTabStatus(t, s, "create-pinning-pr", tabComplete, "branch pins match")
+}
+
+func TestCreatePinningPRStatusUsesCreationAndSearchProgress(t *testing.T) {
+	s := workflowStatusSnapshot()
+	s.Repositories[len(s.Config.Components)].Pins.Versions["fact"] = "3.25.0"
+	s.CreatedPinningPR = dispatch.PinningReceipt{Number: 42}
+	s.PinningPreview.Created = true
+	assertTabStatus(t, s, "create-pinning-pr", tabComplete, "Created pinning PR #42.")
+	assertTabStatus(t, s, "acs-prs", tabActionNeeded, "branch pins differ")
+
+	s.PinningPreview.Creating = true
+	assertTabStatus(t, s, "create-pinning-pr", tabInProgress, "Creating the pinning PR.")
+	s.PinningPreview.Creating = false
+	s.PinningPRSearch.Running = true
+	assertTabStatus(t, s, "create-pinning-pr", tabInProgress, "Searching for existing pinning PRs.")
 }
 
 func TestWorkflowTabStatusIsRenderedWithAccessibleReason(t *testing.T) {

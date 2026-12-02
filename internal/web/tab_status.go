@@ -96,15 +96,21 @@ func (s *tabStatus) add(state tabState, reason string) {
 func (p pageModel) workflowStatuses() map[string]tabStatus {
 	componentPRs := p.prStatus("")
 	acsPRs := p.prStatus("acs")
-	pins := p.pinningPRStatus()
-	acsPRs.add(pins.State, pins.Reason)
+	pins := p.branchPinStatus()
+	if number := p.Snapshot.PinningPRSearch.MatchingPR(); pins.State == tabActionNeeded && number != 0 {
+		if acsPRs.State != tabInProgress {
+			acsPRs.add(tabActionNeeded, fmt.Sprintf("Review and merge pinning PR #%d to apply the selected versions to the ACS release branch.", number))
+		}
+	} else {
+		acsPRs.add(pins.State, pins.Reason)
+	}
 	if acsPRs.State == tabComplete {
 		acsPRs.Reason = "All PR decisions are made, included PRs are merged, and the ACS branch pins match."
 	}
 	statuses := map[string]tabStatus{
 		"component-prs":      componentPRs,
 		"component-releases": p.componentReleaseStatus(componentPRs.State == tabComplete),
-		"create-pinning-pr":  pins,
+		"create-pinning-pr":  p.createPinningPRStatus(pins),
 		"acs-prs":            acsPRs,
 		"acs-rcs":            p.rcStatus(),
 		"rc-vulnerabilities": p.vulnerabilityStatus(),
@@ -314,10 +320,26 @@ func (p pageModel) branchPinStatus() tabStatus {
 	}
 }
 
-func (p pageModel) pinningPRStatus() tabStatus {
-	branchPins := p.branchPinStatus()
-	if number := p.Snapshot.PinningPRSearch.MatchingPR(); branchPins.State == tabActionNeeded && number != 0 {
-		return tabStatus{State: tabInProgress, Reason: fmt.Sprintf("Review and merge pinning PR #%d to apply the selected versions to the ACS release branch.", number)}
+func (p pageModel) createPinningPRStatus(branchPins tabStatus) tabStatus {
+	preview, search := p.Snapshot.PinningPreview, p.Snapshot.PinningPRSearch
+	switch {
+	case preview.Creating:
+		return tabStatus{State: tabInProgress, Reason: "Creating the pinning PR."}
+	case search.Running:
+		return tabStatus{State: tabInProgress, Reason: "Searching for existing pinning PRs."}
+	case branchPins.State == tabComplete:
+		return branchPins
+	}
+	if number := search.MatchingPR(); number != 0 {
+		return tabStatus{State: tabComplete, Reason: fmt.Sprintf("Pinning PR #%d already has the selected component versions.", number)}
+	}
+	if preview.Created {
+		return tabStatus{State: tabComplete, Reason: fmt.Sprintf("Created pinning PR #%d.", p.Snapshot.CreatedPinningPR.Number)}
+	}
+	for _, update := range search.Updates {
+		if len(update.Request.Changes) > 0 {
+			return tabStatus{State: tabActionNeeded, Reason: fmt.Sprintf("Update pinning PR #%d to the selected component versions.", update.Number)}
+		}
 	}
 	return branchPins
 }

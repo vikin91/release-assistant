@@ -15,10 +15,13 @@ import (
 type (
 	// PinningPreview holds the reviewed request and all currently known blockers.
 	PinningPreview struct {
-		Request     release.PinningRequest
-		ID          string
-		Rows        []PinningRow
-		Reasons     []string
+		Request  release.PinningRequest
+		ID       string
+		Rows     []PinningRow
+		Reasons  []string
+		Creating bool
+		// Created confirms a PR was opened for this preview.
+		Created     bool
 		inputsReady bool
 	}
 	// PinningRow shows how one selected component would affect the release branch.
@@ -29,7 +32,7 @@ type (
 )
 
 func pinningPreview(x Snapshot, available, creating bool) PinningPreview {
-	p := PinningPreview{Request: release.PinningRequest{
+	p := PinningPreview{Creating: creating, Request: release.PinningRequest{
 		Repo: x.Config.ACS().Repo, Branch: x.Config.Branch, Version: x.Config.Version,
 	}}
 	if x.Config.Validate() != nil {
@@ -151,6 +154,7 @@ func (s *Session) createPinningPR(ctx context.Context, a Action) error {
 	work.creatingPinningPR = false
 	if receipt.Number > 0 && sameDashboardConfig(work.config, cfg) {
 		work.createdPinningPR = receipt
+		work.createdPinningPreviewID = preview.ID
 		if s.releaseWork == work {
 			_ = s.requestPRListRefresh("acs")
 		}
