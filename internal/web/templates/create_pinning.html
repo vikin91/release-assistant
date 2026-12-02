@@ -74,6 +74,13 @@
             <th scope="row"><code>{{.Path}}</code></th><td><code>{{trimSpace .Before}}</code></td><td><code>{{trimSpace .After}}</code></td>
           </tr>{{end}}</tbody>
         </table>
+        {{with $update.Downgrades}}
+          <div class="notice warning" role="status">
+            <strong>This update would downgrade the following pins.</strong>
+            Review your selections in <a href="{{profilePage $.ProfileID "component-releases"}}" data-open-section>Component releases</a> before running the command.
+            <ol>{{range .}}<li><code>{{.Path}}</code> from <code>{{trimSpace .Before}}</code> to <code>{{trimSpace .After}}</code></li>{{end}}</ol>
+          </div>
+        {{end}}
         <p class="muted">Run in a shell with <code>cdrox</code> configured and start from a clean checkout. {{if eq $update.HeadRepo $update.Request.Repo}}Set <code>origin</code> to <code>{{$update.Request.Repo}}</code>. {{end}}If the branch head has moved, run <strong>Find existing pinning PR</strong> again.</p>
         <div class="copyable-text rerun-command">
           <pre><code>{{.}}</code></pre>

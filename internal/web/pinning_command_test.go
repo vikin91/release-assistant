@@ -42,11 +42,13 @@ func TestPinningFailurePageShowsManualCommandAndPermissions(t *testing.T) {
 
 func TestFindPinningPRShowsManualUpdate(t *testing.T) {
 	cfg := validACS5Config()
+	downgrade := release.PinChange{Path: "COLLECTOR_VERSION", Before: "3.25.14\n", After: "3.25.13\n"}
 	pr := app.PinningPRUpdate{
 		Number: 42, Title: "Component pins <script>", HeadRepo: "example/stackrox", HeadRef: "dev/pins",
+		Downgrades: []release.PinChange{downgrade},
 		Request: release.PinningRequest{
 			Repo: cfg.ACS().Repo, Version: cfg.Version, Branch: cfg.Branch, Head: "reviewed-pr-head",
-			Changes: []release.PinChange{{Path: "FACT_VERSION", Before: "0.3.76\n", After: "0.3.77\n"}},
+			Changes: []release.PinChange{{Path: "FACT_VERSION", Before: "0.3.76\n", After: "0.3.77\n"}, downgrade},
 		},
 	}
 	fake := &fakeApplication{snapshot: app.Snapshot{
@@ -73,10 +75,16 @@ func TestFindPinningPRShowsManualUpdate(t *testing.T) {
 	if actionRow < 0 || manualUpdate <= actionRow || manualCreate <= manualUpdate {
 		t.Fatal("manual update steps must appear between the action row and the manual creation steps")
 	}
+	warning := strings.Index(panel, "This update would downgrade the following pins.")
+	if warning <= manualUpdate || warning >= strings.Index(panel, "Copy update command") {
+		t.Fatal("the downgrade warning must precede the update command")
+	}
 	for _, want := range []string{
 		"Find existing pinning PR", `href="https://github.com/stackrox/stackrox/pull/42"`,
 		"#42 Component pins &lt;script&gt;", "Manual steps to update existing pinning PR #42",
 		"Copy update command", "In this PR", "<code>0.3.76</code>", "<code>0.3.77</code>",
+		"<code>COLLECTOR_VERSION</code> from <code>3.25.14</code> to <code>3.25.13</code>",
+		`href="/?tab=component-releases" data-open-section>Component releases</a> before running the command.`,
 	} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("pinning page missing %q", want)
@@ -92,7 +100,7 @@ func TestFindPinningPRShowsManualUpdate(t *testing.T) {
 		"git fetch 'https://github.com/example/stackrox.git' \"refs/heads/$branch\" &&\n",
 		"test \"$(git rev-parse FETCH_HEAD)\" = 'reviewed-pr-head' &&\ngit switch --detach FETCH_HEAD &&\n",
 		"printf '%s\\n' '0.3.77' > 'FACT_VERSION' &&\n",
-		"git commit -m '" + pr.Request.Title() + "' -- 'FACT_VERSION' &&\n",
+		"git commit -m '" + pr.Request.Title() + "' -- 'FACT_VERSION' 'COLLECTOR_VERSION' &&\n",
 		"git push 'https://github.com/example/stackrox.git' \"HEAD:refs/heads/$branch\"",
 	} {
 		if !strings.Contains(command, want) {

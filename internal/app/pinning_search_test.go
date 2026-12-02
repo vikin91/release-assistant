@@ -83,12 +83,45 @@ func TestPinningPRSearchPreviewsDifferenceFromPRHead(t *testing.T) {
 	}
 	pr := result.Updates[0]
 	want := []release.PinChange{{Path: "FACT_VERSION", Before: "0.3.76\r\n", After: "0.3.77\r\n"}}
-	if pr.Number != 42 || pr.Problem != "" || !slices.Equal(pr.Request.Changes, want) {
+	if pr.Number != 42 || pr.Problem != "" || !slices.Equal(pr.Request.Changes, want) || len(pr.Downgrades) != 0 {
 		t.Fatalf("expected only a Fact change from the PR head, got %+v", pr)
 	}
 	apply(t, s, Action{Kind: "clear-tag", Component: "fact"})
 	pr = s.Snapshot().PinningPRSearch.Updates[0]
 	if len(pr.Request.Changes) != 0 || pr.Problem == "" || f.calls != 1 {
 		t.Fatalf("search preview did not respect the cleared tag: %+v", pr)
+	}
+}
+
+func TestPinningPRSearchDetectsDowngradesFromPRHead(t *testing.T) {
+	preview := PinningPreview{Rows: []PinningRow{
+		{Name: "Collector", Path: "COLLECTOR_VERSION", Current: "3.25.7", Tag: "3.25.8", Verified: true},
+		{Name: "Fact", Path: "FACT_VERSION", Current: "0.3.76", Tag: "0.3.77", Verified: true},
+	}}
+	for name, tc := range map[string]struct {
+		current   string
+		downgrade bool
+	}{
+		"higher numeric patch":           {current: "v3.25.10\r\n", downgrade: true},
+		"higher development version":     {current: "v3.26.0-rc.1\r\n", downgrade: true},
+		"prerelease of the selected tag": {current: "v3.25.8-rc.1\r\n"},
+		"matches the selected tag":       {current: "v3.25.8\r\n"},
+		"lower version":                  {current: "v3.24.99\r\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			match := release.PinningPRMatch{
+				Head: "pr-head",
+				Pins: release.Pins{Head: "pr-head", Evidence: observed(),
+					Contents: map[string]string{"fact": "0.3.76\n", "collector": tc.current}},
+			}
+			pr := pinningPRUpdate(preview, match)
+			var want []release.PinChange
+			if tc.downgrade {
+				want = []release.PinChange{{Path: "COLLECTOR_VERSION", Before: tc.current, After: "v3.25.8\r\n"}}
+			}
+			if pr.Problem != "" || !slices.Equal(pr.Downgrades, want) {
+				t.Fatalf("got downgrades %+v and problem %q, want %+v", pr.Downgrades, pr.Problem, want)
+			}
+		})
 	}
 }

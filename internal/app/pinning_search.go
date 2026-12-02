@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -32,6 +33,7 @@ type (
 		Title, HeadRepo, HeadRef string
 		Problem                  string
 		Request                  release.PinningRequest
+		Downgrades               []release.PinChange
 	}
 )
 
@@ -129,5 +131,23 @@ func pinningPRUpdate(preview PinningPreview, match release.PinningPRMatch) Pinni
 	if len(update.Request.Changes) == 0 {
 		update.Problem = "This PR already has all the selected component versions."
 	}
+	for _, change := range update.Request.Changes {
+		if isPinDowngrade(change) {
+			update.Downgrades = append(update.Downgrades, change)
+		}
+	}
 	return update
+}
+
+func isPinDowngrade(change release.PinChange) bool {
+	// The selected tag is final, so only a higher version core can be a downgrade.
+	current, _, _ := strings.Cut(strings.TrimSpace(change.Before), "-")
+	current, _, _ = strings.Cut(current, "+")
+	major, minor, patch, currentOK := release.Version(current)
+	wantMajor, wantMinor, wantPatch, selectedOK := release.Version(strings.TrimSpace(change.After))
+	return currentOK && selectedOK && cmp.Or(
+		cmp.Compare(major, wantMajor),
+		cmp.Compare(minor, wantMinor),
+		cmp.Compare(patch, wantPatch),
+	) > 0
 }

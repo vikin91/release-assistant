@@ -52,6 +52,9 @@ func (f *browserFixture) ReadComponentTagNames(_ context.Context, source release
 		}
 		return []string{"0.4.7"}, nil
 	}
+	if source.Name == "collector" {
+		return []string{"3.26.5", "3.26.4"}, nil
+	}
 	return []string{"3.26.5"}, nil
 }
 
@@ -114,6 +117,9 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 		version = "0.4.7"
 	}
 	repository.Tags = []release.Tag{{Name: version, SHA: repository.Head, Belongs: release.Yes, Evidence: observation()}}
+	if r.Source.Name == "collector" {
+		repository.Tags = append(repository.Tags, release.Tag{Name: "3.26.4", SHA: "collector-previous", Belongs: release.Yes, Evidence: observation()})
+	}
 	if r.Source.Name == "fact" {
 		pr := release.PR{Target: release.Target{Repo: r.Source.Repo, PR: 101}, Title: "Fixture: release fix <script>alert(1)</script>", Author: "fixture-author", URL: "https://example.com/pr101", SHA: "pr-head", State: "open", Base: r.Source.Branch, Evidence: observation(), ChecksEvidence: observation(), Checks: []release.Check{{Name: "CI build", Status: "completed", Conclusion: "failure", Required: release.Yes}}}
 		pr.MergeState = "blocked"
@@ -483,8 +489,10 @@ func (f *browserFixture) FindPinningPRs(ctx context.Context, source release.Sour
 	if f.step >= 3 || source != (release.Config{Branch: source.Branch}).ACS() {
 		return nil, nil
 	}
+	pins := f.pins("pin-head", version)
+	pins.Versions["collector"], pins.Contents["collector"] = "3.26.5", "3.26.5\n"
 	return []release.PinningPRMatch{{
 		Number: 202, Title: "Fixture: update component version files",
-		Head: "pin-head", HeadRepo: "stackrox/stackrox", HeadRef: "fixture/update-pins", Pins: f.pins("pin-head", version),
+		Head: "pin-head", HeadRepo: "stackrox/stackrox", HeadRef: "fixture/update-pins", Pins: pins,
 	}}, nil
 }
