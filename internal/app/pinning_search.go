@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,6 +33,7 @@ type (
 		Number                   int
 		Title, HeadRepo, HeadRef string
 		Problem                  string
+		MatchesSelection         bool
 		Request                  release.PinningRequest
 		Downgrades               []release.PinChange
 	}
@@ -95,10 +97,38 @@ func (s *Session) pinningPRSearch(x Snapshot, state pinningSearch) PinningPRSear
 		Available: available && x.Monitoring && x.Config.Validate() == nil,
 		Running:   state.running, Checked: state.checked, Problem: state.problem,
 	}
+	var acs release.Repository
+	if i := slices.IndexFunc(x.Repositories, func(repo release.Repository) bool { return repo.Source.Name == "acs" }); i >= 0 {
+		acs = x.Repositories[i]
+	}
 	for _, match := range state.matches {
-		result.Updates = append(result.Updates, pinningPRUpdate(x.PinningPreview, match))
+		target := release.Target{Repo: acs.Source.Repo, PR: match.Number}
+		update := pinningPRUpdate(x.PinningPreview, match)
+		if pinningPRChanged(acs, match, target, x.Choices.PRs[target]) {
+			update.MatchesSelection = false
+			update.Request.Changes, update.Downgrades = nil, nil
+			update.Problem = "The PR changed since the search. Run Find existing pinning PR again."
+		}
+		result.Updates = append(result.Updates, update)
 	}
 	return result
+}
+
+// pinningPRChanged uses newer ordinary PR observations to invalidate a search result.
+func pinningPRChanged(acs release.Repository, match release.PinningPRMatch, target release.Target, choice release.Choice) bool {
+	if !match.Pins.Evidence.Fresh() {
+		return false
+	}
+	at := match.Pins.Evidence.At
+	i := slices.IndexFunc(acs.PRs, func(pr release.PR) bool { return pr.Target == target })
+	if i >= 0 {
+		pr := acs.PRs[i]
+		if pr.Evidence.Fresh() && pr.Evidence.At.After(at) {
+			return pr.State != "open" || pr.Base != acs.Source.Branch || pr.SHA != match.Head
+		}
+	}
+	return choice != release.Ignored && acs.PRListEvidence.Fresh() && acs.PRListEvidence.At.After(at) &&
+		(i < 0 || !acs.PRs[i].Evidence.Fresh())
 }
 
 func pinningPRUpdate(preview PinningPreview, match release.PinningPRMatch) PinningPRUpdate {
@@ -128,9 +158,7 @@ func pinningPRUpdate(preview PinningPreview, match release.PinningPRMatch) Pinni
 			update.Request.Changes = append(update.Request.Changes, release.PinChange{Path: row.Path, Before: before, After: after})
 		}
 	}
-	if len(update.Request.Changes) == 0 {
-		update.Problem = "This PR already has all the selected component versions."
-	}
+	update.MatchesSelection = len(preview.Rows) != 0 && len(update.Request.Changes) == 0
 	for _, change := range update.Request.Changes {
 		if isPinDowngrade(change) {
 			update.Downgrades = append(update.Downgrades, change)

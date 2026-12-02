@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"release-assistant/internal/dispatch"
 	"release-assistant/internal/release"
@@ -121,6 +122,73 @@ func TestPinningPRSearchDetectsDowngradesFromPRHead(t *testing.T) {
 			}
 			if pr.Problem != "" || !slices.Equal(pr.Downgrades, want) {
 				t.Fatalf("got downgrades %+v and problem %q, want %+v", pr.Downgrades, pr.Problem, want)
+			}
+		})
+	}
+}
+
+func TestPinningPRSearchMatchesOnlyVerifiedPRHead(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(*release.Repository, *PinningPreview)
+		want   bool
+	}{
+		"all selected tags match": {want: true},
+		"selection changed": {
+			change: func(_ *release.Repository, preview *PinningPreview) { preview.Rows[0].Tag = "0.3.78" },
+		},
+		"selection unverified": {
+			change: func(_ *release.Repository, preview *PinningPreview) { preview.Rows[0].Verified = false },
+		},
+		"newer open observation still matches": {
+			change: func(acs *release.Repository, _ *PinningPreview) { acs.PRs[0].Evidence.At = time.Now().Add(time.Minute) },
+			want:   true,
+		},
+		"newer PR revision": {
+			change: func(acs *release.Repository, _ *PinningPreview) {
+				acs.PRs[0].SHA = "new-head"
+				acs.PRs[0].Evidence.At = time.Now().Add(time.Minute)
+			},
+		},
+		"PR closed": {
+			change: func(acs *release.Repository, _ *PinningPreview) {
+				acs.PRs[0].State = "closed"
+				acs.PRs[0].Evidence.At = time.Now().Add(time.Minute)
+			},
+		},
+		"PR missing from newer open list": {
+			change: func(acs *release.Repository, _ *PinningPreview) {
+				acs.PRs = nil
+				acs.PRListEvidence = release.Evidence{Known: true, At: time.Now().Add(time.Minute)}
+			},
+		},
+		"failed open list does not invalidate a match": {
+			change: func(acs *release.Repository, _ *PinningPreview) {
+				acs.PRs = nil
+				acs.PRListEvidence = release.Evidence{Error: "GitHub unavailable", At: time.Now().Add(time.Minute)}
+			},
+			want: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := configuration()
+			source := cfg.ACS()
+			pr := release.PR{Target: release.Target{Repo: source.Repo, PR: 42}, State: "open", Base: source.Branch, SHA: "pr-head", Evidence: observed()}
+			match := release.PinningPRMatch{Number: 42, Head: pr.SHA, Pins: release.Pins{
+				Head: pr.SHA, Evidence: observed(), Contents: map[string]string{"fact": "0.3.77\n", "collector": "v3.25.8\n"},
+			}}
+			acs := release.Repository{Source: source, PRs: []release.PR{pr}}
+			preview := PinningPreview{Rows: []PinningRow{
+				{Name: "Fact", Path: "FACT_VERSION", Tag: "0.3.77", Verified: true},
+				{Name: "Collector", Path: "COLLECTOR_VERSION", Tag: "3.25.8", Verified: true},
+			}}
+			if tc.change != nil {
+				tc.change(&acs, &preview)
+			}
+			s := new(Session)
+			search := s.pinningPRSearch(Snapshot{Config: cfg, Repositories: []release.Repository{acs}, PinningPreview: preview},
+				pinningSearch{checked: true, matches: []release.PinningPRMatch{match}})
+			if len(search.Updates) != 1 || search.Updates[0].MatchesSelection != tc.want {
+				t.Fatalf("got %+v, want matching selection = %t", search.Updates, tc.want)
 			}
 		})
 	}

@@ -491,6 +491,9 @@ func (f *browserFixture) FindPinningPRs(ctx context.Context, source release.Sour
 	}
 	pins := f.pins("pin-head", version)
 	pins.Versions["collector"], pins.Contents["collector"] = "3.26.5", "3.26.5\n"
+	if !f.pinReadFailed {
+		pins.Versions["fact"], pins.Contents["fact"] = "0.4.7", "0.4.7\n"
+	}
 	return []release.PinningPRMatch{{
 		Number: 202, Title: "Fixture: update component version files",
 		Head: "pin-head", HeadRepo: "stackrox/stackrox", HeadRef: "fixture/update-pins", Pins: pins,

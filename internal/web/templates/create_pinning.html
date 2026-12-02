@@ -87,7 +87,9 @@
           <button type="button" data-copy-text>Copy update command</button>
           <span role="status" data-copy-status data-live-preserve></span>
         </div>
-      {{else}}<p>{{or .Problem "The PR’s source branch could not be verified."}}</p>{{end}}
+      {{else}}
+        <p>{{if .MatchesSelection}}This PR already has all the selected component versions.{{else}}{{or .Problem "The PR’s source branch could not be verified."}}{{end}}</p>
+      {{end}}
     </section>
   {{end}}
   <section class="panel" aria-labelledby="manual-pinning-heading">
