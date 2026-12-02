@@ -809,7 +809,13 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	})
 	x.Assessment = release.Assess(release.Input{Config: c, Choices: choices, Repositories: x.Repositories, Inventory: x.Inventory})
 	x.PinningPreview = pinningPreview(x, s.dispatcher.PinningAvailable(), work.creatingPinningPR)
-	x.PinningPRSearch = pinningPRSearch(x, work.pinningSearch)
+	search := work.pinningSearch
+	if !search.checked && !search.running {
+		if match, ok := s.restoredPinningPR(work, profileID); ok {
+			search = pinningSearch{checked: true, matches: []release.PinningPRMatch{match}}
+		}
+	}
+	x.PinningPRSearch = pinningPRSearch(x, search)
 	if work.createdPinningPR.Number != 0 {
 		x.CreatedPinningPR = work.createdPinningPR
 	}

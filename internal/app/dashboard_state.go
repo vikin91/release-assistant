@@ -33,6 +33,7 @@ type (
 		Plans           map[string]release.Plan              `json:"plans,omitempty"`
 		Images          map[string]dashboardImages           `json:"images,omitempty"`
 		Vulnerabilities map[string]release.RCVulnerabilities `json:"vulnerabilities,omitempty"`
+		PinningPR       *release.PinningPRMatch              `json:"pinningPR,omitempty"`
 	}
 
 	dashboardImages struct {
@@ -256,6 +257,12 @@ func (s *Session) observeDashboardRepo(repo release.Repository, completeTags boo
 		return
 	}
 	saved := s.dashboardForUpdate()
+	if match := saved.PinningPR; match != nil && repo.Source == s.config.ACS() {
+		target := release.Target{Repo: repo.Source.Repo, PR: match.Number}
+		if pinningPRChanged(repo, *match, target, s.choices.PRs[target]) {
+			saved.PinningPR = nil
+		}
+	}
 	repos := make(map[string]release.Repository, len(saved.Repositories)+1)
 	maps.Copy(repos, saved.Repositories)
 	repos[repo.Source.Name] = dashboardRepository(repos[repo.Source.Name], repo, completeTags, problem)

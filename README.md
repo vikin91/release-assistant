@@ -174,7 +174,7 @@ The assistant opens on Home. Select **Add release** there to create a placeholde
 
 Home keeps the active release polling. Top tabs and Home items open a release without changing which one is active. Inactive releases keep their last observations and polling schedule in memory. Home shows which release is active. To remove a profile and its saved choices, open **Remove** on Home and confirm.
 
-The assistant saves profiles, the active selection, PR choices, and explicit component tag selections in `./state.json`. The adjacent `state.observations.json` saves the latest dashboard results by profile. On restart only the last active release starts polling. Browse another profile to see its saved results and verification times. Saved results provide display history. Bringing a profile up to date and checking retry eligibility still require live reads. Older profiles and choice-only files still supply saved choices. The assistant ignores obsolete pinning PR fields. Use `--state-file /path/to/name.json` to save choices in `name.json` and results in `name.observations.json`.
+The assistant saves profiles, the active selection, PR choices, and explicit component tag selections in `./state.json`. The adjacent `state.observations.json` saves the latest dashboard results by profile, including one verified result from **Find existing pinning PR**. After restart, the normal ACS PR refresh restores that result when the PR is still open on the same release branch and at the same head. On restart only the last active release starts polling. Browse another profile to see its saved results and verification times. Saved results provide display history. Bringing a profile up to date and checking retry eligibility still require live reads. Older profiles and choice-only files still supply saved choices. The assistant ignores obsolete pinning PR fields. Use `--state-file /path/to/name.json` to save choices in `name.json` and results in `name.observations.json`.
 
 Release preparation requires that the included PRs have merged into their configured branches, the chosen component tags cover the included component changes, the component CI and Konflux images are available, and the actual ACS branch pins match. Readiness is advisory. Candidate images are outputs of the RC build.
 
@@ -304,7 +304,7 @@ For a manual browser check, start the local fixture server.
 ACS_BROWSER_FIXTURE=1 go test ./internal/integration -run '^TestBrowserFixture$' -count=1 -v
 ```
 
-Set `ACS_BROWSER_PROFILES=1` to exercise the release manager with an empty temporary state file. Set `ACS_BROWSER_ENABLE_WRITES=1` to exercise pinning PR creation and retry posting with fake writers.
+Set `ACS_BROWSER_PROFILES=1` to exercise the release manager with an empty temporary state file. To test restarts, also set `ACS_BROWSER_STATE_FILE` to a disposable state file and reuse that path for the next run. Set `ACS_BROWSER_ENABLE_WRITES=1` to exercise pinning PR creation and retry posting with fake writers.
 
 Open [fixture controls](http://127.0.0.1:18088/fixture), then **Open assistant**. Advance through the fixture observations as you exercise the UI. Select **Finish browser validation** in the fixture controls to stop the test. The fixture records comments and pinning PR creations in memory.
 

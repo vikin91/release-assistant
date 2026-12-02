@@ -19,7 +19,7 @@ type (
 		problem          string
 		matches          []release.PinningPRMatch
 	}
-	// PinningPRSearch is the transient pinning search and preview for a release.
+	// PinningPRSearch holds the pinning search and preview for a release.
 	PinningPRSearch struct {
 		Available, Running, Checked bool
 		Problem                     string
@@ -93,6 +93,7 @@ func (s *Session) findPinningPRs(ctx context.Context, a Action) error {
 	}
 	work.pinningSearch.checked = true
 	work.pinningSearch.matches = matches
+	s.rememberPinningPR(matches, err == nil)
 	found := counted(len(matches), "matching PR")
 	if len(matches) == 1 {
 		found += fmt.Sprintf(" (#%d)", matches[0].Number)
@@ -106,6 +107,65 @@ func (s *Session) findPinningPRs(ctx context.Context, a Action) error {
 		result.Result = fmt.Sprintf("Found %s on %s.", found, consoleBranch(source))
 	}
 	return nil
+}
+
+// rememberPinningPR checkpoints one verified result, favoring a PR with the selected versions.
+func (s *Session) rememberPinningPR(matches []release.PinningPRMatch, complete bool) {
+	if s.activeProfile == "" {
+		return
+	}
+	var selected *release.PinningPRMatch
+	for _, match := range matches {
+		if !verifiedPinningMatch(match, s.config.Version) {
+			continue
+		}
+		if match.Pins.CompareVersions(s.config.Version, s.choices.Tags) == release.Yes {
+			selected = new(match)
+			break
+		}
+		if selected == nil {
+			selected = new(match)
+		}
+	}
+	if selected == nil && !complete {
+		return
+	}
+	saved := s.dashboardForUpdate()
+	saved.PinningPR = selected
+	s.storeDashboard(saved)
+}
+
+// restoredPinningPR uses only the live ACS inventory to verify a saved PR head.
+func (s *Session) restoredPinningPR(work *releaseWork, profileID string) (release.PinningPRMatch, bool) {
+	saved := s.dashboards.Profiles[profileID]
+	acs := work.repos["acs"]
+	if saved.PinningPR == nil || !sameDashboardConfig(saved.Config, work.config) ||
+		acs.Source != work.config.ACS() || !acs.PRListEvidence.Fresh() ||
+		!verifiedPinningMatch(*saved.PinningPR, work.config.Version) {
+		return release.PinningPRMatch{}, false
+	}
+	match := *saved.PinningPR
+	target := release.Target{Repo: acs.Source.Repo, PR: match.Number}
+	for _, pr := range acs.PRs {
+		if pr.Target == target && pr.Evidence.Fresh() && pr.State == "open" && pr.Base == acs.Source.Branch && pr.SHA == match.Head {
+			match.Title = cmp.Or(pr.Title, match.Title)
+			return match, true
+		}
+	}
+	return release.PinningPRMatch{}, false
+}
+
+func verifiedPinningMatch(match release.PinningPRMatch, version string) bool {
+	if match.Number <= 0 || !release.ValidRef(match.Head) || !release.ValidRepo(match.HeadRepo) || !release.ValidRef(match.HeadRef) ||
+		match.Pins.Head != match.Head || !match.Pins.Evidence.Fresh() {
+		return false
+	}
+	for name := range release.PinPaths(version) {
+		if pin := match.Pins.Versions[name]; !release.ValidPinVersion(pin) || strings.TrimSpace(match.Pins.Contents[name]) != pin {
+			return false
+		}
+	}
+	return true
 }
 
 func pinningPRSearch(x Snapshot, state pinningSearch) PinningPRSearch {

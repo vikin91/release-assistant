@@ -106,6 +106,9 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 			update.State, update.Merged, update.MergeSHA = "merged", true, "acs-pinned"
 		}
 		repository.PRs = append(repository.PRs, update)
+		if r.Reads(app.ReadPRs) {
+			repository.PRListEvidence = observation()
+		}
 		repository.PreviousPins = release.Pins{Versions: map[string]string{"fact": "0.4.6", "collector": "3.26.4"}, Evidence: observation()}
 		if r.Reads(app.ReadPins) {
 			repository.Pins = f.pins(repository.Head, r.Version)
@@ -360,7 +363,11 @@ func TestBrowserFixture(t *testing.T) {
 		}
 	}
 	if os.Getenv("ACS_BROWSER_PROFILES") == "1" {
-		state, err := app.OpenReleaseState(filepath.Join(t.TempDir(), "state.json"), nil)
+		statePath := os.Getenv("ACS_BROWSER_STATE_FILE")
+		if statePath == "" {
+			statePath = filepath.Join(t.TempDir(), "state.json")
+		}
+		state, err := app.OpenReleaseState(statePath, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

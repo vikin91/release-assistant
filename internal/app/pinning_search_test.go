@@ -1,8 +1,10 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +21,7 @@ type pinningSearchFixture struct {
 	calls   int
 	err     error
 	empty   bool
+	factPin string
 }
 
 func (f *pinningSearchFixture) Discover(ctx context.Context, req DiscoveryRequest) (release.Repository, error) {
@@ -32,11 +35,109 @@ func (f *pinningSearchFixture) Discover(ctx context.Context, req DiscoveryReques
 		req.PinningSearch(nil, f.err)
 		return repo, err
 	}
+	fact := cmp.Or(f.factPin, "0.3.76")
 	req.PinningSearch([]release.PinningPRMatch{{
 		Number: 42, Title: "Update versions", Head: "pr-head", HeadRepo: "example/stackrox", HeadRef: "update-pins",
-		Pins: release.Pins{Head: "pr-head", Contents: map[string]string{"fact": "0.3.76\r\n", "collector": "v3.25.8\n"}, Evidence: observed()},
+		Pins: release.Pins{Head: "pr-head", Evidence: observed(),
+			Versions: map[string]string{"fact": fact, "collector": "v3.25.8"},
+			Contents: map[string]string{"fact": fact + "\r\n", "collector": "v3.25.8\n"}},
 	}}, f.err)
 	return repo, err
+}
+
+func TestPinningPRSearchRestoresSavedMatchAfterOrdinaryRefresh(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change  func(*release.Repository)
+		fail    bool
+		discard bool
+	}{
+		"same open PR":      {},
+		"closed":            {change: func(repo *release.Repository) { repo.PRs[0].State = "closed" }, discard: true},
+		"moved head":        {change: func(repo *release.Repository) { repo.PRs[0].SHA = "new-pr-head" }, discard: true},
+		"retargeted":        {change: func(repo *release.Repository) { repo.PRs[0].Base = "master" }, discard: true},
+		"absent":            {change: func(repo *release.Repository) { repo.PRs = nil }, discard: true},
+		"failed read":       {fail: true},
+		"partial open list": {change: func(repo *release.Repository) { repo.PRListEvidence.Error = "list incomplete" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state.json")
+			open := func() *ReleaseState {
+				t.Helper()
+				state, err := OpenReleaseState(path, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return state
+			}
+			cfg := configuration()
+			state := open()
+			if err := state.SetInitialRelease(cfg); err != nil {
+				t.Fatal(err)
+			}
+			_, fixture := newFixture()
+			f := &pinningSearchFixture{fixture: fixture, factPin: "0.3.77"}
+			for _, source := range cfg.Components {
+				tag := f.repos[source.Name].Tags[0]
+				if err := state.saveComponentTag(cfg.Version, source, tag.Name, tag.SHA); err != nil {
+					t.Fatal(err)
+				}
+			}
+			acs := f.repos["acs"]
+			acs.PRListEvidence = observed()
+			acs.PRs = []release.PR{{
+				Target: release.Target{Repo: cfg.ACS().Repo, PR: 42},
+				Base:   cfg.Branch, State: "open", SHA: "pr-head", Evidence: observed(),
+			}}
+			f.repos["acs"] = acs
+			newSession := func(state *ReleaseState) *Session {
+				return New(f, f, f, dispatch.New(f, f, f, dispatch.Options{}), nil, Options{Profiles: true, ReleaseState: state})
+			}
+			s := newSession(state)
+			refreshAll(t, s)
+			apply(t, s, Action{Kind: "find-pinning-pr"})
+			if got := s.Snapshot().PinningPRSearch.MatchingPR(); got != 42 {
+				t.Fatalf("explicit search match = %d, want 42", got)
+			}
+			s.flushDashboards()
+
+			s = newSession(open())
+			saved := func() *release.PinningPRMatch { return s.dashboards.Profiles[s.activeProfile].PinningPR }
+			if saved() == nil || s.Snapshot().PinningPRSearch.Checked {
+				t.Fatal("restart lost the saved match or published it before an ACS PR refresh")
+			}
+			for _, source := range cfg.Components {
+				if err := s.Refresh(t.Context(), s.generation, source, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if s.Snapshot().PinningPRSearch.Checked {
+				t.Fatal("component reads confirmed a historical ACS PR")
+			}
+			acs.PRListEvidence, acs.PRs[0].Evidence = observed(), observed()
+			acs.PRs[0].Title = "Current pinning PR title"
+			if tc.change != nil {
+				tc.change(&acs)
+			}
+			f.repos["acs"], f.fail["acs"] = acs, tc.fail
+			if err := fetchSourcePolls(t, s, cfg.ACS(), pollPRs); (err != nil) != tc.fail {
+				t.Fatalf("unexpected poll result: %v", err)
+			}
+			want := 0
+			if tc.change == nil && !tc.fail {
+				want = 42
+			}
+			x := s.Snapshot()
+			if x.PinningPRSearch.MatchingPR() != want || f.calls != 1 || len(x.Choices.PRs) != 0 {
+				t.Fatalf("restored search = %+v, explicit searches = %d, choices = %+v", x.PinningPRSearch, f.calls, x.Choices.PRs)
+			}
+			if (saved() == nil) != tc.discard {
+				t.Fatalf("unexpected saved match after refresh: %+v", saved())
+			}
+			if want == 42 && (x.PinningPRSearch.Updates[0].Title != "Current pinning PR title" || x.Assessment.Pins.BranchStatus != release.No) {
+				t.Fatal("restored match should use the current PR title and keep the branch mismatch")
+			}
+		})
+	}
 }
 
 func TestPinningPRSearchLogsStartAndOutcome(t *testing.T) {
