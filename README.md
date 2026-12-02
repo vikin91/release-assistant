@@ -7,7 +7,7 @@ and Konflux, monitors one release at a time, and starts in read-only mode.
 ## What you can do
 
 1. **Track release PRs.** See which component and ACS backports are waiting on checks or merges.
-2. **Verify component releases and pins.** Check tags against their release branches, confirm images are published, and compare the selected versions with the ACS branch. With writes enabled, review and create a pinning PR.
+2. **Verify component releases and pins.** Check tags against their release branches and compare the selected versions with the ACS branch. With writes enabled, review and create a pinning PR while component images are building.
 3. **Check the release candidate.** See commits that landed after the latest RC and verify its checks and images. Review Konflux vulnerability findings and copy a CVE summary.
 4. **Triage failed checks in one queue.** Review eligible Konflux, GitHub Actions, and Prow retries and see what blocks them. Copy manual retry commands or enable posting for Konflux retry comments.
 
@@ -129,8 +129,7 @@ You can also run `go run -buildvcs=true ./cmd/release-assistant` and fill in
 **Configure release** in the browser. Enter the ACS patch version and target branch,
 then each component’s repository and major.minor release stream. The form
 derives the component branch as `release-<stream>`. Use a CLI branch flag
-for an override. Add a pinning PR number when you have one. Saving valid
-configuration starts discovery.
+for an override. Saving valid configuration starts discovery.
 
 ### Component defaults
 
@@ -153,7 +152,7 @@ go run -buildvcs=true ./cmd/release-assistant \
   --fact-stream 0.3 --collector-stream 3.25 --scanner-stream 2.40
 ```
 
-Run `go run ./cmd/release-assistant --help` for repository and branch overrides, `--pinning-pr`, and monitoring and retry settings. Use a different `--port` and a separate `--state-file` if you run independent instances. Each process manages its own permissions and retry limits.
+Run `go run ./cmd/release-assistant --help` for repository and branch overrides and monitoring and retry settings. Use a different `--port` and a separate `--state-file` if you run independent instances. Each process manages its own permissions and retry limits.
 
 ## Konflux verification
 
@@ -164,9 +163,10 @@ The assistant uses PipelineRun annotations from the cluster API or Tekton Result
 You can switch tabs at any time. Monitoring continues in the background, including after you close the browser or reach readiness.
 
 1. **Component PRs.** Review open PRs targeting the configured component branches. Mark PRs as **Included** to monitor their CI checks and retest eligible jobs. Review and merge them in GitHub. You can start before any component tags exist. If an included PR closes without merging, it stays visible for a decision.
-2. **Component releases.** Use each component's release guide to cut a tag and start the release, or select an existing suitable tag. The assistant checks that the tag is a final version in the configured stream and belongs to the release branch. Newer tags appear as options. Use **Clear selection** to select a different tag.
-3. **ACS PRs.** Review backports and dependency updates. When the selected tags are verified on their release branches and both component image families are available, the recommended next steps identify the pins to change and the release branch or existing pinning PR to update. The ACS PR list identifies open PRs that change a release-specific component pin file. Select **Use as pinning PR** on any open release PR, or enter its number under **Release configuration**, to monitor its proposed pins, checks, and verified Konflux output images. Clear the number to resume discovery. Select **Detect pinning PR even when a number is supplied** to review candidates while retaining the entered number until you confirm a PR. The confirmed pinning PR is automatically included. The assistant reports the actual branch pins separately. A verified merged pinning PR can fill in untouched tag choices. Refreshes preserve manual choices, including a cleared selection.
-4. **ACS RCs.** See the highest-numbered StackRox RC tag on the release branch, how many commits landed after it, and links to their merged PRs. If no RC tag exists, open the linked release workflow. As soon as GitHub verifies the RC tag and its commit, the assistant checks its builds and images. Monitoring works without a pinning PR or selected component tags. **RC validation** shows failed, canceled, and running checks on the candidate commit, including GitHub Actions and Conforma checks. Open GitHub for the full check list or to rerun Actions. Eligible Konflux checks use the tag retry controls.
+2. **Component releases.** Use each component's release guide to cut a tag, or select an existing tag. The assistant checks that the tag is a final version in the configured stream and belongs to the component release branch. The current ACS release branch pins fill untouched choices after tag verification. Explicit choices and clears take precedence.
+3. **ACS PRs.** Review backports and version-file changes through the same PR list. **ACS pinning details** compares the selected tags with `FACT_VERSION` and `COLLECTOR_VERSION` at the verified ACS branch head. For ACS 4.x, it also compares `SCANNER_VERSION`. Pinning is **Complete** when every required pin matches.
+4. **Create pinning PR.** Review the proposed version-file changes or copy the manual command. With `--enable-writes`, click **Create pinning PR** when all tags and current pins are verified and at least one version differs. You can create the PR while images are building. CI may need a rerun once they are available. Follow the confirmation link to review the PR in GitHub.
+5. **ACS RCs.** See the highest-numbered StackRox RC tag on the release branch, commits added after it, and links to their merged PRs. If no RC tag exists, open the linked release workflow. The assistant checks builds and images as soon as GitHub verifies the candidate tag and its commit. **RC validation** shows failed, canceled, and running checks, including GitHub Actions and Conforma. Open GitHub for the full check list or to rerun Actions.
 
 PR choices apply immediately, and an empty selection is valid. **Excluded** keeps a PR visible and stops detailed monitoring and retries. **Ignore & hide** also removes it from the normal list. **Allow automatic retry comments** grants automatic posting permission for the current PR head.
 
@@ -174,7 +174,7 @@ The assistant opens on Home. Select **Add release** there to create a placeholde
 
 Home keeps the active release polling. Top tabs and Home items open a release without changing which one is active. Inactive releases keep their last observations and polling schedule in memory. Home shows which release is active. To remove a profile and its saved choices, open **Remove** on Home and confirm.
 
-The assistant saves profiles, the active selection, PR choices, component tag selections, and pinning PR choices in `./state.json`. The adjacent `state.observations.json` saves the latest dashboard results by profile. On restart only the last active release starts polling. Browse another profile to see its saved results and verification times. Saved results provide display history. Bringing a profile up to date and checking retry eligibility still require live reads. Older choice-only files still supply choices when you configure the corresponding patch. Use `--state-file /path/to/name.json` to save choices in `name.json` and results in `name.observations.json`.
+The assistant saves profiles, the active selection, PR choices, and explicit component tag selections in `./state.json`. The adjacent `state.observations.json` saves the latest dashboard results by profile. On restart only the last active release starts polling. Browse another profile to see its saved results and verification times. Saved results provide display history. Bringing a profile up to date and checking retry eligibility still require live reads. Older profiles and choice-only files still supply saved choices. The assistant ignores obsolete pinning PR fields. Use `--state-file /path/to/name.json` to save choices in `name.json` and results in `name.observations.json`.
 
 Release preparation requires that the included PRs have merged into their configured branches, the chosen component tags cover the included component changes, the component CI and Konflux images are available, and the actual ACS branch pins match. Readiness is advisory. Candidate images are outputs of the RC build.
 
@@ -201,10 +201,15 @@ On the **ACS PRs** tab, **Checks of Included PRs** groups Konflux retry comments
 
 ### Retest Queue
 
+Eligible ACS RC retries stay in the Retest Queue when branch pins are unverified
+or differ from the selected versions. In both Interactive and automatic mode,
+the assistant rechecks the required version files at the current ACS release
+branch head before posting an RC retry.
+
 The queue groups retries for included PRs and selected tags in this order.
 
 1. ACS tags. The queue shows the current release candidate.
-2. ACS PRs against the release branch, including the pinning PR.
+2. ACS PRs against the release branch.
 3. Component tags. Each selected tag stays in the queue while it has pending retries.
 4. Component PRs against their release branches.
 
@@ -299,9 +304,9 @@ For a manual browser check, start the local fixture server.
 ACS_BROWSER_FIXTURE=1 go test ./internal/integration -run '^TestBrowserFixture$' -count=1 -v
 ```
 
-Set `ACS_BROWSER_PROFILES=1` to exercise the release manager with an empty temporary state file.
+Set `ACS_BROWSER_PROFILES=1` to exercise the release manager with an empty temporary state file. Set `ACS_BROWSER_ENABLE_WRITES=1` to exercise pinning PR creation and retry posting with fake writers.
 
-Open [fixture controls](http://127.0.0.1:18088/fixture), then **Open assistant**. Advance through the fixture observations as you exercise the UI. Select **Finish browser validation** in the fixture controls to stop the test. The fixture uses fake services and records comments locally in memory.
+Open [fixture controls](http://127.0.0.1:18088/fixture), then **Open assistant**. Advance through the fixture observations as you exercise the UI. Select **Finish browser validation** in the fixture controls to stop the test. The fixture records comments and pinning PR creations in memory.
 
 Use this command to smoke-test live GitHub and Quay reads with your credentials.
 

@@ -87,8 +87,7 @@ func (c *Client) get(ctx context.Context, endpoint string, dst any) error {
 
 func (c *Client) readObservation(ctx context.Context, method, endpoint string, payload io.Reader, dst any, reuse tagReadMode) (err error) {
 	cycle, _ := ctx.Value(discoveryCycleKey{}).(*discoveryCycle)
-	diff, rawDiff := dst.(*pinPRDiff)
-	cacheable := cycle != nil && method == http.MethodGet && !rawDiff && cacheableObservation(endpoint)
+	cacheable := cycle != nil && method == http.MethodGet && cacheableObservation(endpoint)
 	var capture bytes.Buffer
 	if cacheable {
 		if read, ok := cycle.reads[endpoint]; ok {
@@ -135,9 +134,6 @@ func (c *Client) readObservation(ctx context.Context, method, endpoint string, p
 			req.Header.Set("If-Modified-Since", tag.lastModified)
 		}
 	}
-	if rawDiff {
-		req.Header.Set("Accept", "application/vnd.github.diff")
-	}
 	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -167,14 +163,6 @@ func (c *Client) readObservation(ctx context.Context, method, endpoint string, p
 	}
 	const maxResponseBytes = 8 << 20
 	limited := &io.LimitedReader{R: resp.Body, N: maxResponseBytes}
-	if rawDiff {
-		data, err := io.ReadAll(limited)
-		if err != nil || limited.N == 0 {
-			return fmt.Errorf("GitHub pull request diff is incomplete")
-		}
-		*diff = pinPRDiff(data)
-		return nil
-	}
 	var body io.Reader = limited
 	if cacheable {
 		body = io.TeeReader(body, &capture)

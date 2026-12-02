@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -424,122 +423,6 @@ func TestReadPinsReportsMissingRequiredPin(t *testing.T) {
 	if !strings.Contains(err.Error(), "HTTP 404") || !strings.Contains(err.Error(), "version pin") {
 		t.Errorf("version pin error lost file-read causes: %v", err)
 	}
-}
-
-func TestDiscoverReadsMergedPinningPRAtMergeCommit(t *testing.T) {
-	refs := map[string]bool{}
-	values := map[string]map[string]string{
-		"branch-sha": {"FACT_VERSION": "fact-current", "COLLECTOR_VERSION": "collector-current", "SCANNER_VERSION": "scanner-current"},
-		"head-sha":   {"FACT_VERSION": "fact-head", "COLLECTOR_VERSION": "collector-head", "SCANNER_VERSION": "scanner-head"},
-		"merge-sha":  {"FACT_VERSION": "fact-merged", "COLLECTOR_VERSION": "collector-merged", "SCANNER_VERSION": "scanner-merged"},
-	}
-	srv := pinningDiscoveryServer(t, `{"number":44,"title":"pin versions","state":"closed","merged":true,"merge_commit_sha":"merge-sha","head":{"sha":"head-sha"},"base":{"ref":"release"}}`, refs, values)
-	defer srv.Close()
-
-	repo, _ := New(srv.URL, "", srv.Client()).Discover(t.Context(), app.DiscoveryRequest{
-		Source: release.Source{Name: "acs", Repo: "acme/acs", Branch: "release"}, Version: "4.8.0", PinningPR: 44,
-	})
-	if !repo.Pins.Evidence.Known || repo.Pins.Versions["fact"] != "fact-current" {
-		t.Fatalf("current branch pins = %+v", repo.Pins)
-	}
-	want := map[string]string{"fact": "fact-merged", "collector": "collector-merged", "scanner": "scanner-merged"}
-	if !repo.PinningPins.Evidence.Known || !maps.Equal(repo.PinningPins.Versions, want) {
-		t.Fatalf("merged PR pins = %+v, want versions %v", repo.PinningPins, want)
-	}
-	if refs["head-sha"] {
-		t.Fatal("merged pinning PR files were read from its head SHA")
-	}
-	if !refs["merge-sha"] || !refs["branch-sha"] {
-		t.Fatalf("refs read = %v, want branch and merge commit", refs)
-	}
-}
-
-func TestDiscoverReadsOpenPinningPRAtHead(t *testing.T) {
-	refs := map[string]bool{}
-	values := map[string]map[string]string{
-		"branch-sha": {"FACT_VERSION": "fact-current", "COLLECTOR_VERSION": "collector-current"},
-		"head-sha":   {"FACT_VERSION": "fact-head", "COLLECTOR_VERSION": "collector-head"},
-	}
-	srv := pinningDiscoveryServer(t, `{"number":44,"title":"pin versions","state":"open","head":{"sha":"head-sha"},"base":{"ref":"release"}}`, refs, values)
-	defer srv.Close()
-
-	repo, _ := New(srv.URL, "", srv.Client()).Discover(t.Context(), app.DiscoveryRequest{
-		Source: release.Source{Name: "acs", Repo: "acme/acs", Branch: "release"}, Version: "5.0.0", PinningPR: 44,
-	})
-	if got := repo.PinningPins.Versions["fact"]; got != "fact-head" {
-		t.Fatalf("open PR fact pin = %q, want fact-head", got)
-	}
-	if !repo.PinningPins.Evidence.Known || !refs["head-sha"] {
-		t.Fatalf("open PR head was not used: pins=%+v refs=%v", repo.PinningPins, refs)
-	}
-}
-
-func TestDiscoverDoesNotUseWrongBaseOrMissingMergeSHA(t *testing.T) {
-	tests := []struct {
-		name string
-		pr   string
-	}{
-		{name: "wrong base", pr: `{"number":44,"merged":true,"merge_commit_sha":"merge-sha","head":{"sha":"head-sha"},"base":{"ref":"other"}}`},
-		{name: "missing merge SHA", pr: `{"number":44,"merged":true,"head":{"sha":"head-sha"},"base":{"ref":"release"}}`},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			refs := map[string]bool{}
-			values := map[string]map[string]string{
-				"branch-sha": {"FACT_VERSION": "fact-current", "COLLECTOR_VERSION": "collector-current"},
-				"head-sha":   {"FACT_VERSION": "fact-head", "COLLECTOR_VERSION": "collector-head"},
-				"merge-sha":  {"FACT_VERSION": "fact-merged", "COLLECTOR_VERSION": "collector-merged"},
-			}
-			srv := pinningDiscoveryServer(t, tc.pr, refs, values)
-			defer srv.Close()
-
-			repo, _ := New(srv.URL, "", srv.Client()).Discover(t.Context(), app.DiscoveryRequest{
-				Source: release.Source{Name: "acs", Repo: "acme/acs", Branch: "release"}, Version: "5.0.0", PinningPR: 44,
-			})
-			if tc.name == "wrong base" {
-				if len(repo.PinningPins.Versions) != 0 || refs["head-sha"] || refs["merge-sha"] {
-					t.Fatalf("wrong-base PR pins were used: pins=%+v refs=%v", repo.PinningPins, refs)
-				}
-				return
-			}
-			if repo.PinningPins.Evidence.Error == "" || repo.PinningPins.Evidence.Known {
-				t.Fatalf("missing merge SHA did not preserve uncertainty: %+v", repo.PinningPins)
-			}
-			if refs["head-sha"] || refs["merge-sha"] {
-				t.Fatalf("missing merge SHA caused a fallback read: refs=%v", refs)
-			}
-		})
-	}
-}
-
-func pinningDiscoveryServer(t *testing.T, pr string, refs map[string]bool, values map[string]map[string]string) *fakeServer {
-	t.Helper()
-	return newFakeServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.URL.Path == "/repos/acme/acs/branches/release":
-			_, _ = w.Write([]byte(`{"commit":{"sha":"branch-sha"}}`))
-		case r.URL.Path == "/repos/acme/acs/tags", r.URL.Path == "/repos/acme/acs/pulls":
-			_, _ = w.Write([]byte(`[]`))
-		case r.URL.Path == "/repos/acme/acs/pulls/44":
-			_, _ = w.Write([]byte(pr))
-		case strings.HasPrefix(r.URL.Path, "/repos/acme/acs/contents/"):
-			ref := r.URL.Query().Get("ref")
-			refs[ref] = true
-			file := strings.TrimPrefix(r.URL.Path, "/repos/acme/acs/contents/")
-			content, ok := values[ref][file]
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(map[string]string{
-				"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte(content)),
-			})
-		case r.URL.Path == "/repos/stackrox/stackrox/tags":
-			_, _ = w.Write([]byte(`[]`))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
 }
 
 func TestWriterUsesPRIssueAndCommitCommentEndpoints(t *testing.T) {

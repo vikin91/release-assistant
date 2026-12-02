@@ -21,7 +21,7 @@ func queueID(t *testing.T, s *Session, proposal release.Proposal) uint64 {
 }
 
 func TestRetestQueueSkipAndDelivery(t *testing.T) {
-	s, f, config := newPinningSession(t)
+	s, f, config := includedACSPRFixture(t)
 	proposal := f.plan.Proposals[0]
 	other := proposal
 	other.Job, other.RunID, other.Payload = "scanner", "18", "/konflux-retest scanner"
@@ -79,7 +79,7 @@ func TestRetestQueueSkipAndDelivery(t *testing.T) {
 }
 
 func TestRetestQueueWithholdsAWithdrawnProposal(t *testing.T) {
-	s, f, config := newPinningSession(t)
+	s, f, config := includedACSPRFixture(t)
 	proposal := f.plan.Proposals[0]
 	if err := s.Refresh(t.Context(), s.Snapshot().Generation, config.ACS(), true); err != nil {
 		t.Fatal(err)

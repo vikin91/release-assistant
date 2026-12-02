@@ -3,7 +3,6 @@ package app
 import (
 	"fmt"
 	"slices"
-	"strings"
 
 	"release-assistant/internal/release"
 )
@@ -39,24 +38,6 @@ func rcImageWaitReason(rc release.Candidate) string {
 	default:
 		return ""
 	}
-}
-
-// rcRetriesReady requires verified pinning before allowing RC retry writes.
-func (s *Session) rcRetriesReady() bool {
-	acs := s.repos["acs"]
-	p := acs.PinningPR
-	if !s.rcReady() || s.config.PinningPR == 0 || p == nil || p.Target != s.config.PinningTarget() ||
-		!p.Evidence.Fresh() || !acs.PinningEvidence.Fresh() || p.Base != s.config.Branch ||
-		!p.Merged || p.MergeSHA == "" || !acs.Pins.Evidence.Fresh() {
-		return false
-	}
-	for _, source := range s.config.Components {
-		selected := strings.TrimPrefix(s.choices.Tags[source.Name], "v")
-		if selected == "" || strings.TrimPrefix(acs.Pins.Versions[source.Name], "v") != selected {
-			return false
-		}
-	}
-	return true
 }
 
 func mergeTags(old release.Repository, latest *release.Repository, request DiscoveryRequest) {
@@ -103,19 +84,6 @@ func mergeDiscovery(old, latest release.Repository, request DiscoveryRequest) re
 			}
 		}
 	}
-	if !request.Reads(ReadPRs) || request.PRListRefresh {
-		latest.PinDiscovery = old.PinDiscovery
-		if old.Head != latest.Head {
-			latest.PinDiscovery.Files = nil
-			latest.PinDiscovery.Evidence.Known = false
-		}
-		for _, pr := range latest.PRs {
-			match, ok := latest.PinDiscovery.Files[pr.Target.PR]
-			if (ok && (match.Head != pr.SHA || pr.State != "open")) || (!ok && pr.State == "open") {
-				latest.PinDiscovery.Evidence.Known = false
-			}
-		}
-	}
 	if !request.Reads(ReadPRs) {
 		latest.PRListEvidence = old.PRListEvidence
 		prs := slices.Clone(old.PRs)
@@ -143,26 +111,9 @@ func mergeDiscovery(old, latest release.Repository, request DiscoveryRequest) re
 		latest.PreviousPins, latest.PreviousPublished = old.PreviousPins, old.PreviousPublished
 	}
 	if !request.Reads(ReadPins) {
-		latest.Pins, latest.PinningPR, latest.PinningPins, latest.PinningEvidence = old.Pins, old.PinningPR, old.PinningPins, old.PinningEvidence
+		latest.Pins = old.Pins
 		if latest.Head != old.Head {
 			latest.Pins.Evidence.Known = false
-		}
-	}
-	if pin := latest.PinningPR; pin != nil && (request.Reads(ReadPins) || request.Reads(ReadTargets) && slices.Contains(request.Tracked, pin.Target)) {
-		// Both dashboard views must use the same revision. Pin-file reads stay
-		// tied to the revision from which their contents were read.
-		for _, p := range latest.PRs {
-			if p.Target != pin.Target || (request.Reads(ReadPins) && (!latest.PinningEvidence.Fresh() || p.SHA != pin.SHA || p.Base != pin.Base || p.State != pin.State)) {
-				continue
-			}
-			if p.SHA != pin.SHA || (p.Merged && p.MergeSHA != pin.MergeSHA) || p.Merged != pin.Merged || p.Base != pin.Base || !p.Evidence.Fresh() {
-				latest.PinningPins.Evidence.Known = false
-			}
-			latest.PinningPR = new(p)
-			if !request.Reads(ReadPins) {
-				latest.PinningEvidence = p.Evidence
-			}
-			break
 		}
 	}
 	if request.Source.Name == "acs" {

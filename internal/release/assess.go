@@ -2,7 +2,6 @@ package release
 
 import (
 	"fmt"
-	"io/fs"
 	"sort"
 	"strings"
 )
@@ -62,14 +61,12 @@ func Assess(in Input) Assessment {
 	}
 
 	chosenVersions := make(map[string]string, len(in.Config.Components))
-	tagConditions := make(map[string]Condition, len(in.Config.Components))
 	for _, source := range in.Config.Components {
 		a.ReleaseGuides[source.Name] = componentReleaseGuide(source.Name)
 		repo, found := repos[source.Name]
 		confirmed := in.Choices.Tags[source.Name]
 		condition, tag, tagFound := assessComponentTag(source, repo, found, confirmed)
-		tagConditions[source.Name] = condition
-		if tagFound {
+		if condition.Status == Yes {
 			if version, ok := tagVersion(source, tag.Name); ok {
 				chosenVersions[source.Name] = version
 			}
@@ -98,7 +95,7 @@ func Assess(in Input) Assessment {
 			imageVersions[source.Name] = version
 		}
 	}
-	imageStatus, imageEvidence := assessImages(&a, in, imageVersions)
+	assessImages(&a, in, imageVersions)
 	for _, image := range a.Images {
 		if !image.Required {
 			continue
@@ -106,16 +103,15 @@ func Assess(in Input) Assessment {
 		add("image "+image.Image.Component+" "+image.Image.Family, image.Status, image.Reason, image.Image.Evidence)
 	}
 	if a.ImageProblem != "" {
-		add("component images", "", a.ImageProblem, imageEvidence...)
+		add("component images", "", a.ImageProblem, in.Inventory.Evidence)
 	}
 
 	a.Pins = assessPinSummary(in, repos, chosenVersions)
 	var pinEvidence []Evidence
 	if acs, ok := repos["acs"]; ok {
-		pinEvidence = []Evidence{{Known: acs.Evidence.Known, Historical: acs.Evidence.Historical, At: acs.Evidence.At}, acs.Pins.Evidence}
+		pinEvidence = []Evidence{acs.Pins.Evidence}
 	}
 	add("ACS release branch pins", a.Pins.BranchStatus, a.Pins.BranchReason, pinEvidence...)
-	assessPinningPR(&a, in, chosenVersions, tagConditions, imageStatus)
 	acs := repos["acs"]
 	a.PatchMayBeUnnecessary = acs.PreviousPublished == Yes && noOutstandingACSPR(acs) && a.componentsAtBaseline()
 
@@ -208,7 +204,7 @@ func assessComponentTag(source Source, repo Repository, found bool, confirmed st
 	if confirmed == "" {
 		return Condition{Reason: "No component tag selected"}, Tag{}, false
 	}
-	if !found || !repo.Evidence.Fresh() || repo.Head == "" {
+	if !found || repo.Source != source || !repo.Evidence.Fresh() || repo.Head == "" {
 		return Condition{Reason: "Component branch head or discovery evidence is not fresh"}, Tag{}, false
 	}
 	tag, ok := findTag(repo.Tags, confirmed)
@@ -281,7 +277,7 @@ func tagVersion(source Source, name string) (string, bool) {
 	return version, true
 }
 
-func assessImages(a *Assessment, in Input, versions map[string]string) (Truth, []Evidence) {
+func assessImages(a *Assessment, in Input, versions map[string]string) {
 	globalProblem := ""
 	bindingProblem := ""
 	switch {
@@ -298,8 +294,6 @@ func assessImages(a *Assessment, in Input, versions map[string]string) (Truth, [
 		globalProblem = "Component image checks do not have up-to-date results."
 	}
 	a.ImageProblem = globalProblem
-	evidence := []Evidence{in.Inventory.Evidence}
-	allPresent := len(in.Config.Components) > 0
 
 	for _, source := range in.Config.Components {
 		version := versions[source.Name]
@@ -307,7 +301,6 @@ func assessImages(a *Assessment, in Input, versions map[string]string) (Truth, [
 		for _, family := range []string{imageCI, imageKonflux} {
 			matches := matchingImages(in.Inventory.Images, source.Name, family)
 			if len(matches) == 0 {
-				allPresent = false
 				reason := fmt.Sprintf("The %s image for %s has no current registry result.", family, source.Name)
 				if globalProblem != "" {
 					reason = globalProblem
@@ -337,9 +330,6 @@ func assessImages(a *Assessment, in Input, versions map[string]string) (Truth, [
 				default:
 					imageStatus.Reason = fmt.Sprintf("Availability of the %s image for %s is unknown.", family, source.Name)
 				}
-				if imageStatus.Status != Yes {
-					allPresent = false
-				}
 				a.Images = append(a.Images, imageStatus)
 			}
 		}
@@ -366,7 +356,6 @@ func assessImages(a *Assessment, in Input, versions map[string]string) (Truth, [
 			if a.ImageProblem == "" {
 				a.ImageProblem = "Image results include an unconfigured component or family."
 			}
-			allPresent = false
 			continue
 		}
 	}
@@ -400,18 +389,6 @@ func assessImages(a *Assessment, in Input, versions map[string]string) (Truth, [
 	if missing := len(in.Config.Components) - selected; missing > 0 {
 		a.ImageProblem = fmt.Sprintf("Select component tags first. %d selected, %d missing.", selected, missing)
 	}
-	if globalProblem != "" {
-		allPresent = false
-	}
-	if allPresent {
-		return Yes, evidence
-	}
-	for _, image := range a.Images {
-		if image.Required && image.Status == No {
-			return No, evidence
-		}
-	}
-	return "", evidence
 }
 
 func configuredImage(sources []Source, component, family string) bool {
@@ -457,43 +434,22 @@ func matchingImages(images []Image, component, family string) []Image {
 	return matches
 }
 
-func findRepository(repos []Repository, name string) (Repository, bool) {
-	for _, repo := range repos {
-		if repo.Source.Name == name {
-			return repo, true
-		}
-	}
-	return Repository{}, false
-}
-
 func assessPinSummary(in Input, repos map[string]Repository, versions map[string]string) PinSummary {
 	acs, found := repos["acs"]
-	comparisonVersions := make(map[string]string, len(versions))
-	for name, version := range versions {
-		comparisonVersions[name] = version
-	}
-	for _, source := range in.Config.Components {
-		if comparisonVersions[source.Name] == "" {
-			if version, ok := tagVersion(source, in.Choices.Tags[source.Name]); ok {
-				comparisonVersions[source.Name] = version
-			}
-		}
-	}
 	summary := PinSummary{
 		BranchSummary: "Pending: reading ACS release branch pins.",
-		PRSummary:     "No pinning PR configured.",
 	}
 	branchProblems := []string{}
 	if !found {
 		summary.BranchSummary = "Pending: discovering the ACS release branch."
-	} else if acs.Head == "" || !acs.Evidence.Known || acs.Evidence.At.IsZero() {
+	} else if acs.Head == "" {
 		if acs.Evidence.Error != "" {
 			summary.BranchSummary = "Unable to get the ACS release branch head."
 			branchProblems = append(branchProblems, acs.Evidence.Error)
 		} else {
 			summary.BranchSummary = "Pending: reading the ACS release branch head."
 		}
-	} else if !acs.Pins.Evidence.Fresh() {
+	} else if !acs.HasCurrentPins() {
 		if acs.Pins.Evidence.Error != "" {
 			summary.BranchSummary = "Unable to get " + unreadPinFiles(acs.Pins, in.Config.Components) + " from the ACS release branch."
 			branchProblems = pinReadProblems(acs.Pins, in.Config.Components)
@@ -508,16 +464,16 @@ func assessPinSummary(in Input, repos map[string]Repository, versions map[string
 		unknownPins := []string{}
 		mismatches := []string{}
 		for _, source := range in.Config.Components {
-			selected := comparisonVersions[source.Name]
-			actual, hasActual := acs.Pins.Versions[source.Name]
+			selected := versions[source.Name]
+			actual := acs.Pins.Versions[source.Name]
 			if selected == "" {
 				if in.Choices.Tags[source.Name] == "" {
 					missingSelected = append(missingSelected, componentTitle(source.Name))
 				} else {
-					branchProblems = append(branchProblems, fmt.Sprintf("Selected %s tag %q does not provide a final %s version", componentTitle(source.Name), in.Choices.Tags[source.Name], source.Stream))
+					branchProblems = append(branchProblems, fmt.Sprintf("Unable to verify selected %s tag %q on %s", componentTitle(source.Name), in.Choices.Tags[source.Name], source.Branch))
 				}
 			}
-			if !hasActual || actual == "" {
+			if !ValidPinVersion(actual) {
 				if failure := acs.Pins.Failures[source.Name]; failure != "" {
 					unknownPins = append(unknownPins, fmt.Sprintf("%s: %s (%s)", pinFile(acs.Pins, source.Name), failure, componentTitle(source.Name)))
 				} else {
@@ -525,7 +481,7 @@ func assessPinSummary(in Input, repos map[string]Repository, versions map[string
 				}
 				continue
 			}
-			if selected != "" && selected != actual {
+			if selected != "" && strings.TrimPrefix(selected, "v") != strings.TrimPrefix(actual, "v") {
 				mismatches = append(mismatches, fmt.Sprintf("%s actual %s, selected %s", source.Name, actual, selected))
 			}
 		}
@@ -537,13 +493,12 @@ func assessPinSummary(in Input, repos map[string]Repository, versions map[string
 			summary.BranchSummary = "Unable to get " + unreadPinFiles(acs.Pins, in.Config.Components) + " from the ACS release branch."
 		}
 		branchProblems = append(branchProblems, unknownPins...)
-		switch {
-		case len(mismatches) > 0:
-			summary.BranchStatus = No
+		summary.BranchStatus = acs.Pins.CompareVersions(in.Config.Version, versions)
+		switch summary.BranchStatus {
+		case No:
 			summary.BranchSummary = "Actual ACS branch pins differ from selected component versions."
 			branchProblems = append(mismatches, branchProblems...)
-		case len(branchProblems) == 0:
-			summary.BranchStatus = Yes
+		case Yes:
 			summary.BranchSummary = "Actual ACS branch pins match every selected component version."
 			summary.BranchReason = "Actual branch pins match selected versions."
 		}
@@ -555,153 +510,6 @@ func assessPinSummary(in Input, repos map[string]Repository, versions map[string
 		summary.BranchReason = summary.BranchSummary
 	}
 
-	if in.Config.PinningPR > 0 {
-		summary.PRNumber = in.Config.PinningPR
-		summary.PRURL = fmt.Sprintf("https://github.com/%s/pull/%d", in.Config.ACS().Repo, in.Config.PinningPR)
-		summary.PRSummary = fmt.Sprintf("Pending: reading pinning PR #%d", in.Config.PinningPR)
-		summary.PRReason = summary.PRSummary
-
-	}
-	if !found {
-		return summary
-	}
-	pr := acs.PinningPR
-	if in.Config.PinningPR > 0 {
-		if pr != nil && (pr.Target.PR != in.Config.PinningPR || pr.Target.Repo != in.Config.ACS().Repo) {
-			pr = nil
-		}
-		if acs.PinningEvidence.Error != "" {
-			summary.PRSummary = fmt.Sprintf("Unable to get PR status and component versions from pinning PR #%d", in.Config.PinningPR)
-			summary.PRProblems = []string{acs.PinningEvidence.Error}
-			summary.PRReason = strings.Join(summary.PRProblems, "; ")
-			return summary
-		}
-		if acs.PinningEvidence.Known && acs.PinningEvidence.At.IsZero() {
-			summary.PRSummary = fmt.Sprintf("Pending: reading pinning PR #%d metadata", in.Config.PinningPR)
-			summary.PRReason = summary.PRSummary
-			return summary
-		}
-		if pr == nil {
-			return summary
-		}
-	}
-	if pr == nil {
-		if acs.PinningEvidence.Error != "" {
-			summary.PRSummary = "Unable to get pinning PR metadata"
-			summary.PRProblems = []string{acs.PinningEvidence.Error}
-			summary.PRReason = strings.Join(summary.PRProblems, "; ")
-		} else if acs.PinningEvidence.Known || !acs.PinningEvidence.At.IsZero() {
-			summary.PRSummary = "Pending: reading pinning PR metadata"
-			summary.PRReason = summary.PRSummary
-		}
-		return summary
-	}
-	summary.PRNumber = pr.Target.PR
-	if in.Config.PinningPR == 0 && pr.URL != "" {
-		summary.PRURL = pr.URL
-	} else if in.Config.PinningPR == 0 && ValidRepo(pr.Target.Repo) && pr.Target.PR > 0 {
-		summary.PRURL = fmt.Sprintf("https://github.com/%s/pull/%d", pr.Target.Repo, pr.Target.PR)
-	}
-	metadata := acs.PinningEvidence
-	if metadata.Known || !metadata.At.IsZero() || metadata.Error != "" {
-		if !metadata.Fresh() {
-			summary.PRSummary = fmt.Sprintf("Unable to get PR status and component versions from pinning PR #%d", pr.Target.PR)
-			if metadata.Error != "" {
-				summary.PRProblems = []string{metadata.Error}
-			} else {
-				summary.PRSummary = fmt.Sprintf("Pending: reading pinning PR #%d metadata", pr.Target.PR)
-				summary.PRProblems = nil
-			}
-			summary.PRReason = strings.Join(summary.PRProblems, "; ")
-			return summary
-		}
-	} else if !pr.Evidence.Fresh() {
-		summary.PRSummary = fmt.Sprintf("Unable to get PR status and component versions from pinning PR #%d", pr.Target.PR)
-		if pr.Evidence.Error != "" {
-			summary.PRProblems = []string{pr.Evidence.Error}
-		} else {
-			summary.PRSummary = fmt.Sprintf("Pending: reading pinning PR #%d metadata", pr.Target.PR)
-			summary.PRProblems = nil
-		}
-		summary.PRReason = strings.Join(summary.PRProblems, "; ")
-		return summary
-	}
-	if pr.Target.Repo != in.Config.ACS().Repo || pr.Target.PR <= 0 || pr.Base != in.Config.Branch {
-		summary.PRStatus = No
-		summary.PRSummary = "Pinning PR target does not match configuration."
-		summary.PRProblems = []string{fmt.Sprintf("Expected %s on %s; got %s on %s", in.Config.ACS().Repo, in.Config.Branch, pr.Target.Repo, pr.Base)}
-		summary.PRReason = strings.Join(summary.PRProblems, "; ")
-		return summary
-	}
-	if pr.Merged || strings.EqualFold(pr.State, "merged") {
-		if acs.PinningPins.Evidence.Fresh() {
-			summary.PRVersionsStatus = comparePins(acs.PinningPins.Versions, comparisonVersions, in.Config.Components)
-		}
-		summary.PRStatus = summary.BranchStatus
-		switch summary.PRStatus {
-		case Yes:
-			summary.PRSummary = "Merged; actual ACS branch pins match selected versions."
-		case No:
-			summary.PRSummary = "Merged."
-		default:
-			summary.PRSummary = "Merged."
-		}
-		summary.PRReason = summary.PRSummary + " " + summary.BranchReason
-		summary.PRProblems = nil
-		return summary
-	}
-	if strings.EqualFold(pr.State, "closed") {
-		summary.PRStatus = No
-		summary.PRSummary = "Closed without merge."
-		summary.PRReason = summary.PRSummary
-		return summary
-	}
-	if !strings.EqualFold(pr.State, "open") {
-		summary.PRSummary = fmt.Sprintf("Pending: reading pinning PR #%d status", pr.Target.PR)
-		summary.PRProblems = nil
-		summary.PRReason = strings.Join(summary.PRProblems, "; ")
-		return summary
-	}
-	summary.PROpen = true
-	if !acs.PinningPins.Evidence.Fresh() {
-		summary.PRSummary = "Pending: reading proposed component version files"
-		if acs.PinningPins.Evidence.Error != "" {
-			summary.PRSummary = fmt.Sprintf("Unable to get %s from pinning PR #%d", unreadPinFiles(acs.PinningPins, in.Config.Components), pr.Target.PR)
-			summary.PRProblems = pinReadProblems(acs.PinningPins, in.Config.Components)
-			if len(summary.PRProblems) == 0 {
-				summary.PRProblems = []string{acs.PinningPins.Evidence.Error}
-			}
-		} else {
-			summary.PRProblems = nil
-		}
-		summary.PRReason = strings.Join(summary.PRProblems, "; ")
-		return summary
-	}
-	proposedStatus := comparePins(acs.PinningPins.Versions, comparisonVersions, in.Config.Components)
-	summary.PRVersionsStatus = proposedStatus
-	if proposedStatus == No {
-		summary.PRStatus = No
-		summary.PRSummary = "Pinning PR versions differ from selected component versions."
-		for _, source := range in.Config.Components {
-			actual, selected := acs.PinningPins.Versions[source.Name], comparisonVersions[source.Name]
-			if actual != "" && selected != "" && actual != selected {
-				summary.PRProblems = append(summary.PRProblems, fmt.Sprintf("The pinning PR sets %s to %s; your selected %s version is %s.", pinFile(acs.PinningPins, source.Name), actual, componentTitle(source.Name), selected))
-			}
-		}
-		summary.PRReason = strings.Join(summary.PRProblems, " ")
-		return summary
-	}
-	if proposedStatus == "" {
-		summary.PRSummary = "Pinning PR comparison: component tag selection required."
-		if missing := missingVersionFiles(acs.PinningPins, in.Config.Components); missing != "" {
-			summary.PRSummary = fmt.Sprintf("Unable to get %s from pinning PR #%d", missing, pr.Target.PR)
-		}
-		summary.PRProblems = missingPinProblems(acs.PinningPins, in.Config.Components, comparisonVersions, in.Choices.Tags)
-		summary.PRReason = strings.Join(summary.PRProblems, "; ")
-		return summary
-	}
-	summary.PRSummary = "The open pinning PR sets all selected component versions."
-	summary.PRReason = summary.PRSummary
 	return summary
 }
 
@@ -724,31 +532,6 @@ func unreadPinFiles(pins Pins, sources []Source) string {
 		names = append(names, pinFile(pins, source.Name))
 	}
 	return strings.Join(names, ", ")
-}
-
-func missingPinProblems(pins Pins, sources []Source, selected, choices map[string]string) []string {
-	problems := []string{}
-	missingTags := []string{}
-	for _, source := range sources {
-		if selected[source.Name] == "" {
-			if choices[source.Name] == "" {
-				missingTags = append(missingTags, componentTitle(source.Name))
-			} else {
-				problems = append(problems, fmt.Sprintf("Selected %s tag %q does not provide a final %s version", componentTitle(source.Name), choices[source.Name], source.Stream))
-			}
-		}
-		if pins.Versions[source.Name] == "" {
-			if failure := pins.Failures[source.Name]; failure != "" {
-				problems = append(problems, pinFile(pins, source.Name)+": "+failure)
-			} else {
-				problems = append(problems, pinFile(pins, source.Name)+" is empty or missing")
-			}
-		}
-	}
-	if len(missingTags) > 0 {
-		return append([]string{"Choose " + joinComponentTitles(missingTags) + " tags"}, problems...)
-	}
-	return problems
 }
 
 func pinReadProblems(pins Pins, sources []Source) []string {
@@ -779,94 +562,6 @@ func componentTitle(component string) string {
 
 func joinComponentTitles(components []string) string {
 	return strings.Join(components, " and ")
-}
-
-func comparePins(actual, selected map[string]string, sources []Source) Truth {
-	unknown, mismatch := false, false
-	for _, source := range sources {
-		want := selected[source.Name]
-		got, exists := actual[source.Name]
-		if want == "" || !exists {
-			unknown = true
-			continue
-		}
-		if got != want {
-			mismatch = true
-		}
-	}
-	if mismatch {
-		return No
-	}
-	if unknown {
-		return ""
-	}
-	return Yes
-}
-
-func assessPinningPR(a *Assessment, in Input, versions map[string]string, tagConditions map[string]Condition, imageStatus Truth) {
-	acs, found := findRepository(in.Repositories, "acs")
-	if !found || !acs.Evidence.Fresh() {
-		return
-	}
-	if in.Config.PinningPR > 0 && (acs.PinningPR == nil || acs.PinningPR.Target.PR != in.Config.PinningPR) {
-		return
-	}
-	if imageStatus != Yes || !pinningReady(in, versions, tagConditions) {
-		return
-	}
-	if acs.PinningPR == nil {
-		if a.Pins.BranchStatus == No {
-			a.PinningRecommendation = pinningRecommendation(in.Config, acs.Pins.Paths, acs.Pins, versions, 0)
-		}
-		return
-	}
-	pr := *acs.PinningPR
-	if pr.Target.Repo != in.Config.ACS().Repo || pr.Target.PR <= 0 || pr.Base != in.Config.Branch {
-		return
-	}
-	if strings.EqualFold(pr.State, "open") && !pr.Merged {
-		if a.Pins.PROpen && a.Pins.PRStatus == No {
-			a.PinningRecommendation = pinningRecommendation(in.Config, acs.Pins.Paths, acs.PinningPins, versions, pr.Target.PR)
-		}
-		return
-	}
-	if a.Pins.BranchStatus == No && (pr.Merged || strings.EqualFold(pr.State, "closed")) && pr.Evidence.Fresh() {
-		a.PinningRecommendation = pinningRecommendation(in.Config, acs.Pins.Paths, acs.Pins, versions, 0)
-	}
-}
-
-func pinningReady(in Input, versions map[string]string, tagConditions map[string]Condition) bool {
-	for _, source := range in.Config.Components {
-		if in.Choices.Tags[source.Name] == "" || versions[source.Name] == "" || tagConditions[source.Name].Status != Yes {
-			return false
-		}
-	}
-	return true
-}
-
-func pinningRecommendation(config Config, paths map[string]string, current Pins, versions map[string]string, updatePR int) string {
-	if config.Validate() != nil || !current.Evidence.Fresh() || missingVersionFiles(current, config.Components) != "" {
-		return ""
-	}
-	var changes []string
-	for _, source := range config.Components {
-		file := paths[source.Name]
-		version := versions[source.Name]
-		if file == "." || !fs.ValidPath(file) || strings.ContainsAny(file, "\r\n") {
-			return ""
-		}
-		if current.Versions[source.Name] != version {
-			changes = append(changes, file+" to "+version)
-		}
-	}
-	if len(changes) == 0 {
-		return ""
-	}
-	target := "Create an ACS pinning PR against " + config.Branch
-	if updatePR > 0 {
-		target = fmt.Sprintf("Update ACS pinning PR #%d", updatePR)
-	}
-	return target + " to set " + strings.Join(changes, " and ") + "."
 }
 
 func noOutstandingACSPR(repo Repository) bool {

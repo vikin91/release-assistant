@@ -22,13 +22,8 @@ type (
 		PreviouslyOpen []int
 		// PreviousCandidate supplies the verified tag and commit range for post-RC PR discovery.
 		PreviousCandidate release.Candidate
-		PinningPR         int
-		DetectPinningPR   bool
-		// ComparePinDiffs retains exact pin-only signatures for PR creation.
-		ComparePinDiffs  bool
-		PreviousPinFiles map[int]release.PinFileMatch
-		Version          string
-		Scope            DiscoveryScope
+		Version           string
+		Scope             DiscoveryScope
 		// PRListRefresh keeps a manual branch refresh scoped to PR status and included checks.
 		PRListRefresh bool
 		// TagRefresh identifies a manual inventory restart across its bounded batches.
@@ -66,11 +61,10 @@ type (
 	ProgressiveInspector interface {
 		InspectImages(context.Context, release.Config, map[string]string, bool, func(release.Inventory)) (release.Inventory, error)
 	}
-	// Inspector checks release images and reported build outputs without source reads.
+	// Inspector checks release image availability.
 	// The tags map carries the observed ACS candidate under "acs" when available.
 	Inspector interface {
 		Inspect(context.Context, release.Config, map[string]string) (release.Inventory, error)
-		InspectReference(context.Context, string) (release.Image, error)
 	}
 )
 
@@ -85,7 +79,7 @@ const (
 	ReadTargets
 	// ReadChecks refreshes checks for the requested PRs.
 	ReadChecks
-	// ReadPins observes ACS branch and pinning-PR versions.
+	// ReadPins reads version files at the ACS release branch head.
 	ReadPins
 	// ReadPreviousPins observes the component baseline at the previous ACS patch tag.
 	ReadPreviousPins

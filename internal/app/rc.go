@@ -37,16 +37,6 @@ func (s *Session) readRCPlan(ctx context.Context, target release.Target) (releas
 	return plan, errors.Join(err, validationErr)
 }
 
-func (s *Session) revalidateRCPlan() {
-	target := s.repos["acs"].Candidate.Target
-	if _, ok := s.plans[target]; !ok {
-		return
-	}
-	if !s.rcRetriesReady() {
-		s.dispatcher.ObserveIdentity(dispatch.Identity{Target: target})
-	}
-}
-
 func (s *Session) clearRCPlan() {
 	target := s.repos["acs"].Candidate.Target
 	if _, ok := s.plans[target]; ok {
@@ -70,7 +60,8 @@ func (s *Session) observeRCPlan(target release.Target, plan release.Plan) {
 			return run.Eligible && run.ID == proposal.RunID && run.Job == proposal.Job
 		})
 	})
-	if plan.SHA != "" && s.rcRetriesReady() {
+	s.revalidateRCPlan()
+	if s.rcReady() && plan.SHA != "" && plan.SHA == s.repos["acs"].Candidate.SHA {
 		identity := release.Evidence{At: plan.Evidence.At, URL: plan.Evidence.URL, Known: true}
 		s.dispatcher.ObserveIdentity(dispatch.Identity{
 			Target: target, SHA: plan.SHA, Open: true, Evidence: identity,
@@ -96,4 +87,27 @@ func (s Snapshot) Candidate() release.Candidate {
 		}
 	}
 	return release.Candidate{}
+}
+
+// rcBranchPins returns only evidence tied to the current ACS head.
+func (s *Session) rcBranchPins() release.Pins {
+	acs := s.repos["acs"]
+	if !acs.HasCurrentPins() {
+		return release.Pins{}
+	}
+	return acs.Pins
+}
+
+func (s *Session) rcRetriesReady() bool {
+	return s.rcReady() && s.rcBranchPins().CompareVersions(s.config.Version, s.choices.Tags) == release.Yes
+}
+
+func (s *Session) revalidateRCPlan() {
+	target := s.repos["acs"].Candidate.Target
+	if target.Valid() {
+		s.dispatcher.RequireRCPins(target, s.config.Branch, s.config.Version, s.choices.Tags, s.rcBranchPins())
+		if !s.rcReady() {
+			s.dispatcher.ObserveIdentity(dispatch.Identity{Target: target})
+		}
+	}
 }

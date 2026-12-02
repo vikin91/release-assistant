@@ -11,7 +11,7 @@ import (
 )
 
 func TestComponentTagChoicesSurviveRestartAndReleaseSwitch(t *testing.T) {
-	s, f, config := mergedPinFixture(t, true)
+	s, f, config := branchPinFixture(t, true)
 	path := filepath.Join(t.TempDir(), "state.json")
 	legacy := []byte(`{"releases":{"4.11.1":{"stackrox/fact#12":"included"}}}`)
 	if err := os.WriteFile(path, legacy, 0o600); err != nil {
@@ -80,7 +80,7 @@ func TestComponentTagChoicesSurviveRestartAndReleaseSwitch(t *testing.T) {
 }
 
 func TestComponentTagSaveFailureLeavesSelectionInPlace(t *testing.T) {
-	s, _, config := mergedPinFixture(t, false)
+	s, _, config := branchPinFixture(t, false)
 	state, err := OpenReleaseState(filepath.Join(t.TempDir(), "state.json"), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -108,7 +108,7 @@ func TestSavedTagNeedsFreshMatchingEvidence(t *testing.T) {
 		"should wait after a read failure": {func(tag *release.Tag) { tag.Evidence.Known = false }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, f, config := mergedPinFixture(t, false)
+			_, f, config := branchPinFixture(t, false)
 			state, err := OpenReleaseState(filepath.Join(t.TempDir(), "state.json"), nil)
 			if err != nil {
 				t.Fatal(err)

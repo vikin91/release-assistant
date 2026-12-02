@@ -13,8 +13,6 @@ import (
 const (
 	// maxDiscoveryRequests leaves headroom below 5,000 reads/hour with four five-minute sources.
 	maxDiscoveryRequests = 80
-	// pinReadReserve keeps routine ACS pinning reads available after inventory work.
-	pinReadReserve = 12
 )
 
 type (

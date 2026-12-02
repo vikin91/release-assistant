@@ -60,31 +60,31 @@ func TestVerifiedMissingBuildsUseRetestQueueApproval(t *testing.T) {
 	const queued = `{"check_runs":[{"id":88,"app":{"id":296509},"name":"Red Hat Konflux / main-on-push","status":"queued",
 		"details_url":"https://konflux-ui.apps.example.openshiftapps.com/ns/builds/pipelinerun/main"}]}`
 	for name, tc := range map[string]struct {
-		change    func(*missingBuildFixture, *pinningServices)
+		change    func(*missingBuildFixture, *prRetryServices)
 		readOnly  bool
 		wantWrite bool
 	}{
 		"should send the approved start comment": {wantWrite: true},
-		"should withhold after the build appears": {change: func(f *missingBuildFixture, _ *pinningServices) {
+		"should withhold after the build appears": {change: func(f *missingBuildFixture, _ *prRetryServices) {
 			f.checkInventory = queued
 		}},
-		"should withhold after trigger verification is lost": {change: func(f *missingBuildFixture, _ *pinningServices) {
+		"should withhold after trigger verification is lost": {change: func(f *missingBuildFixture, _ *prRetryServices) {
 			f.mainTrigger = false
 		}},
-		"should withhold without a current check inventory": {change: func(f *missingBuildFixture, _ *pinningServices) {
+		"should withhold without a current check inventory": {change: func(f *missingBuildFixture, _ *prRetryServices) {
 			f.checkInventory = `{}`
 		}},
-		"should withhold on a changed head": {change: func(_ *missingBuildFixture, services *pinningServices) {
+		"should withhold on a changed head": {change: func(_ *missingBuildFixture, services *prRetryServices) {
 			services.identity.SHA = "new-head"
 		}},
-		"should withhold after the required label is removed": {change: func(_ *missingBuildFixture, services *pinningServices) {
+		"should withhold after the required label is removed": {change: func(_ *missingBuildFixture, services *prRetryServices) {
 			services.identity.CommentLabel = false
 		}},
 		"should show the request in read-only mode": {readOnly: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			const footer = "*posted from release-assistant v1.2.3*"
-			s, services, config := newPinningSession(t)
+			s, services, config := includedACSPRFixture(t)
 			fixture := &missingBuildFixture{mainTrigger: true, checkInventory: `{"check_runs":[]}`}
 			client := &http.Client{Transport: fixture}
 			planner := konflux.New(konflux.Config{HTTPClient: client, CommentFooter: footer, KonfluxToken: func(context.Context, string) (string, error) {
@@ -94,11 +94,10 @@ func TestVerifiedMissingBuildsUseRetestQueueApproval(t *testing.T) {
 			services.identity.CommentLabel = true
 			acs := services.repos["acs"]
 			acs.PRs[0].CommentLabel = true
-			acs.PinningPR.CommentLabel = true
 			services.repos["acs"] = acs
 			s.dispatcher = dispatch.New(services, planner, services, dispatch.Options{EnableWrites: !tc.readOnly})
 			s.dispatcher.SetWriteMode(nil, new(true))
-			target := config.PinningTarget()
+			target := services.identity.Target
 			cliPlan, err := retry.CheckPR(t.Context(), retry.Config{
 				HTTPClient: client, VerifyRunIdentity: true, VerifyMissingPRTriggers: true,
 			}, target.Repo, target.PR)

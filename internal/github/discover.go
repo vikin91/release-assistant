@@ -74,7 +74,6 @@ type (
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"base"`
-		ChangedFiles       *int              `json:"changed_files"`
 		Merged             bool              `json:"merged"`
 		MergedAt           *time.Time        `json:"merged_at"`
 		CreatedAt          time.Time         `json:"created_at"`
@@ -138,7 +137,7 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 		issues = append(issues, fmt.Errorf("GitHub returned no commit SHA for the configured branch"))
 	}
 	if req.Source.Name == "acs" && req.Reads(app.ReadPins) {
-		cycle.reserved = min(pinReadReserve, cycle.remaining)
+		cycle.reserved = min(len(release.PinPaths(req.Version)), cycle.remaining)
 	}
 
 	source := req.Source
@@ -251,9 +250,7 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 	resolve := maps.Clone(tracked)
 	if req.Reads(app.ReadPRs) && prErr == nil {
 		for _, number := range req.PreviouslyOpen {
-			if number != req.PinningPR || !req.Reads(app.ReadPins) {
-				resolve[number] = true
-			}
+			resolve[number] = true
 		}
 	}
 	for _, summary := range prs {
@@ -264,7 +261,7 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 			}
 			continue
 		}
-		if !req.PRListRefresh && p.State == "open" && req.Reads(app.ReadChecks) && (req.Scope == app.ReadAll || tracked[p.Target.PR] || p.Target.PR == req.PinningPR) {
+		if !req.PRListRefresh && p.State == "open" && req.Reads(app.ReadChecks) && (req.Scope == app.ReadAll || tracked[p.Target.PR]) {
 			c.readChecks(ctx, source, &p, classicEnforcement)
 		}
 		result.PRs = append(result.PRs, p)
@@ -314,59 +311,6 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 				issues = append(issues, err)
 			}
 		}
-		if req.PinningPR > 0 {
-			result.PinningEvidence = release.Evidence{At: time.Now(), URL: "https://github.com/" + req.Source.Repo + "/pull/" + strconv.Itoa(req.PinningPR)}
-			var raw prResponse
-			if err := c.get(ctx, base+"/pulls/"+strconv.Itoa(req.PinningPR), &raw); err != nil {
-				issues = append(issues, err)
-				result.PinningEvidence.Error = requestProblem(err)
-				result.PinningPins.Evidence = result.PinningEvidence
-			} else {
-				result.PinningEvidence.Known = true
-				p := convertPR(req.Source.Repo, raw)
-				eligible := p.Base == req.Source.Branch && p.State == "open" && !p.Merged && p.SHA != ""
-				if eligible && !ignored[req.PinningPR] && req.Reads(app.ReadChecks) {
-					if existing := findPR(result.PRs, p.Target.PR); existing != nil && existing.SHA == p.SHA && !existing.ChecksEvidence.At.IsZero() {
-						p.Checks = existing.Checks
-						p.ChecksEvidence = existing.ChecksEvidence
-						p.RequiredChecksError = existing.RequiredChecksError
-						p.CheckResultsEvidence = existing.CheckResultsEvidence
-					} else {
-						c.readChecks(ctx, source, &p, classicEnforcement)
-					}
-				}
-				if findPR(result.PRs, p.Target.PR) != nil || p.Base == req.Source.Branch {
-					upsertPR(&result.PRs, p)
-				}
-				result.PinningPR = &p
-				if p.Base == req.Source.Branch {
-					ref := p.SHA
-					if p.Merged {
-						ref = p.MergeSHA
-						if ref == "" {
-							result.PinningPins = release.Pins{Evidence: release.Evidence{
-								At: time.Now(), URL: p.URL, Error: "GitHub returned no merge commit SHA for the merged pinning PR.",
-							}}
-							issues = append(issues, fmt.Errorf("merged pinning PR has no merge commit SHA"))
-						}
-					}
-					if !p.Merged && ref == "" {
-						result.PinningPins.Evidence = release.Evidence{At: time.Now(), URL: p.URL, Error: "GitHub returned no PR head commit SHA."}
-						issues = append(issues, fmt.Errorf("GitHub returned no PR head commit SHA"))
-					}
-					if ref != "" {
-						pins, err := c.readPins(ctx, req.Source.Repo, ref, req.Version)
-						result.PinningPins = pins
-						if err != nil {
-							issues = append(issues, err)
-						}
-					}
-				} else {
-					result.PinningPins.Evidence = release.Evidence{At: time.Now(), URL: p.URL, Error: fmt.Sprintf("PR targets branch %s; expected %s.", p.Base, req.Source.Branch)}
-					issues = append(issues, fmt.Errorf("pinning PR targets a different base branch"))
-				}
-			}
-		}
 	}
 
 	if source.Name == "acs" && req.Reads(app.ReadPreviousPins) {
@@ -395,9 +339,6 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 		}
 	} else if source.Name == "acs" && req.Reads(app.ReadPRs) && !req.PRListRefresh {
 		result.Candidate = c.completeCandidatePRs(ctx, source, req.PreviousCandidate, result.Head)
-	}
-	if source.Name == "acs" && (req.DetectPinningPR || req.ComparePinDiffs) && req.Reads(app.ReadPRs) {
-		result.PinDiscovery = c.discoverPinFiles(ctx, req, prs, prErr, result.Head)
 	}
 	if req.Reads(app.ReadPRs) && !req.PRListRefresh {
 		c.readListedPRMergeStates(ctx, cycle, result, ignored)
@@ -713,14 +654,6 @@ func findPR(prs []release.PR, n int) *release.PR {
 	return nil
 }
 
-func upsertPR(prs *[]release.PR, p release.PR) {
-	if existing := findPR(*prs, p.Target.PR); existing != nil {
-		*existing = p
-		return
-	}
-	*prs = append(*prs, p)
-}
-
 func compareTagNames(a, b string) int {
 	am, an, ap, aok := release.Version(a)
 	bm, bn, bp, bok := release.Version(b)
@@ -746,7 +679,7 @@ func cmpInt(a, b int) int {
 }
 
 func (c *Client) readPins(ctx context.Context, repo, sha, version string) (release.Pins, error) {
-	p := release.Pins{Versions: map[string]string{}, Paths: map[string]string{}, Contents: map[string]string{}, Evidence: release.Evidence{At: time.Now(), Known: true, URL: "https://github.com/" + repo + "/tree/" + sha}}
+	p := release.Pins{Head: sha, Versions: map[string]string{}, Paths: map[string]string{}, Contents: map[string]string{}, Evidence: release.Evidence{At: time.Now(), Known: true, URL: "https://github.com/" + repo + "/tree/" + sha}}
 	paths := release.PinPaths(version)
 	var issues []error
 	for _, name := range []string{"fact", "collector", "scanner"} {

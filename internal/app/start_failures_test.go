@@ -50,7 +50,7 @@ func TestCreationFailuresBecomeHistoryAfterNewerVerifiedRun(t *testing.T) {
 func TestCreationFailureSnapshotsAndFailedReads(t *testing.T) {
 	for name, withSHA := range map[string]bool{"failed target read": false, "partial read at known commit": true} {
 		t.Run(name, func(t *testing.T) {
-			s, f, config := newPinningSession(t)
+			s, f, config := includedACSPRFixture(t)
 			f.plan.StartFailures = []release.StartFailure{creationFailure(42)}
 			f.plan.Proposals, f.plan.Runs, f.plan.Action = nil, nil, "Wait"
 			original := clonePlan(f.plan)
@@ -62,7 +62,7 @@ func TestCreationFailureSnapshotsAndFailedReads(t *testing.T) {
 			if s.Snapshot().Plans[0].StartFailures[0].Reason == "mutated snapshot" {
 				t.Fatal("snapshot exposed mutable creation failure evidence")
 			}
-			f.plan = release.Plan{Target: config.PinningTarget()}
+			f.plan = release.Plan{Target: f.identity.Target}
 			if withSHA {
 				f.plan.SHA = original.SHA
 			}
@@ -92,7 +92,7 @@ func TestCreationFailureSnapshotsAndFailedReads(t *testing.T) {
 }
 
 func TestCreationFailuresBecomeStaleWhenPRIdentityChanges(t *testing.T) {
-	s, f, config := newPinningSession(t)
+	s, f, config := includedACSPRFixture(t)
 	f.plan.StartFailures = []release.StartFailure{creationFailure(42)}
 	f.plan.Proposals, f.plan.Runs = nil, nil
 	if err := s.Refresh(t.Context(), s.generation, config.ACS(), true); err != nil {
@@ -100,7 +100,6 @@ func TestCreationFailuresBecomeStaleWhenPRIdentityChanges(t *testing.T) {
 	}
 	acs := f.repos["acs"]
 	acs.PRs[0].SHA = "new-head"
-	acs.PinningPR.SHA = "new-head"
 	f.repos["acs"] = acs
 	if err := s.refresh(t.Context(), s.generation, config.ACS(), true, sourceWork{scope: ReadPins | ReadTargets, revision: s.workRevision}); err != nil {
 		t.Fatal(err)

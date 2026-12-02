@@ -242,7 +242,7 @@ func TestSelectedTagWorkflowRendersSummaryAlternativesAndEvidence(t *testing.T) 
 	if formInputValue(t, tagGrantForm, "repo") != "acme/fact" || formInputValue(t, tagGrantForm, "tag") != "3.25.1" || formInputValue(t, tagGrantForm, "sha") != "fact-current-sha" || formInputValue(t, tagGrantForm, "generation") != "23" || formInputValue(t, tagGrantForm, "csrf") != b.csrf {
 		t.Fatal("tag grant form lost repository/tag/SHA identity, generation, or CSRF token")
 	}
-	if !strings.Contains(body, "Fact: 3.25.1") || !strings.Contains(body, "unknown") || strings.Contains(body, "Release prerequisites met") {
+	if !strings.Contains(body, "<code>3.25.1</code>") || !strings.Contains(body, "Unverified") || strings.Contains(body, "Release prerequisites met") {
 		t.Fatal("the workflow reported readiness without independent readiness evidence")
 	}
 	if strings.Contains(activityPanel(t, body, "component-releases"), "Choose component tags") {

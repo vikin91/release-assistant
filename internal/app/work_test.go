@@ -355,10 +355,10 @@ func TestPRInventoryRetainsChecksOnlyForVerifiedOpenRevisions(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			fresh := pr
 			change(&fresh)
-			old := release.Repository{Source: source, PRs: []release.PR{pr}, PinningPR: &pr, PinningEvidence: observed()}
-			latest := release.Repository{Source: source, PRs: []release.PR{fresh}, PinningPR: &fresh, PinningEvidence: observed()}
+			old := release.Repository{Source: source, PRs: []release.PR{pr}}
+			latest := release.Repository{Source: source, PRs: []release.PR{fresh}}
 			got := mergeDiscovery(old, latest, DiscoveryRequest{Source: source, Scope: ReadPRs | ReadPins})
-			for _, p := range []release.PR{got.PRs[0], *got.PinningPR} {
+			for _, p := range got.PRs {
 				if name == "same revision" {
 					if len(p.Checks) != 1 || p.ChecksEvidence != pr.ChecksEvidence || p.CheckResultsEvidence != pr.CheckResultsEvidence {
 						t.Fatalf("lost checks for unchanged revision: %+v", p)

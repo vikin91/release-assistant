@@ -141,7 +141,7 @@ func (s *Session) refreshChangedPRHead(ctx context.Context, generation, revision
 	s.observePRHead(source, pr)
 }
 
-// observePRHead keeps PR and pinning evidence aligned under the session lock.
+// observePRHead updates PR evidence under the session lock.
 func (s *Session) observePRHead(source release.Source, pr release.PR) {
 	old := s.repos[source.Name]
 	request := DiscoveryRequest{Source: source, Tracked: []release.Target{pr.Target}, Scope: ReadTargets}

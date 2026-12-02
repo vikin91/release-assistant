@@ -3,10 +3,8 @@ package dispatch
 import (
 	"context"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"release-assistant/internal/release"
 )
@@ -16,17 +14,14 @@ type (
 	PinningWriter interface {
 		OpenPinningPR(context.Context, release.PinningRequest) (int, error)
 	}
-	// PinningReader verifies duplicate evidence against the current branch and open PRs.
+	// PinningReader reads the required version files at the current StackRox release branch head.
 	PinningReader interface {
-		ReadPinningDiffs(context.Context, release.PinningRequest, map[int]release.PinFileMatch) (release.PinDiscovery, error)
+		ReadBranchPins(ctx context.Context, branch, version string) (release.Pins, error)
 	}
 	// PinningReceipt identifies the PR confirmed by GitHub.
 	PinningReceipt struct {
-		Number  int
-		URL     string
-		Branch  string
-		Changes []release.PinChange
-		At      time.Time
+		Number int
+		URL    string
 	}
 )
 
@@ -37,19 +32,19 @@ func (d *Dispatcher) PinningAvailable() bool {
 }
 
 // CreatePinningPR admits one explicit request and rechecks it before any GitHub write.
-func (d *Dispatcher) CreatePinningPR(ctx context.Context, req release.PinningRequest, previous map[int]release.PinFileMatch, stillCurrent func() bool) (PinningReceipt, release.PinDiscovery, error) {
+func (d *Dispatcher) CreatePinningPR(ctx context.Context, req release.PinningRequest, stillCurrent func() bool) (PinningReceipt, error) {
 	if !validPinningRequest(req) {
-		return PinningReceipt{}, release.PinDiscovery{}, fmt.Errorf("invalid StackRox pinning request")
+		return PinningReceipt{}, fmt.Errorf("invalid StackRox pinning request")
 	}
 	scope, scoped := ctx.Value(scopeKey{}).(uint64)
 	d.mu.Lock()
 	switch {
 	case !scoped || !d.options.EnableWrites || !d.PinningAvailable() || d.stopped || scope != d.scope:
 		d.mu.Unlock()
-		return PinningReceipt{}, release.PinDiscovery{}, fmt.Errorf("pinning PR creation is unavailable")
+		return PinningReceipt{}, fmt.Errorf("pinning PR creation is unavailable")
 	case d.pinningInFlight:
 		d.mu.Unlock()
-		return PinningReceipt{}, release.PinDiscovery{}, fmt.Errorf("pinning PR creation is already in progress")
+		return PinningReceipt{}, fmt.Errorf("pinning PR creation is already in progress")
 	}
 	d.pinningInFlight = true
 	d.mu.Unlock()
@@ -59,35 +54,40 @@ func (d *Dispatcher) CreatePinningPR(ctx context.Context, req release.PinningReq
 		d.mu.Unlock()
 	}()
 
-	reader := d.reader.(PinningReader)
-	diff, err := reader.ReadPinningDiffs(ctx, req, previous)
+	pins, err := d.reader.(PinningReader).ReadBranchPins(ctx, req.Branch, req.Version)
 	if err != nil {
-		return PinningReceipt{}, diff, err
+		return PinningReceipt{}, fmt.Errorf("could not recheck the StackRox release branch pins: %w", err)
 	}
-	if duplicate := diff.Duplicate(release.PinSignature(req.Changes)); duplicate != 0 {
-		return PinningReceipt{}, diff, fmt.Errorf("open PR #%d already proposes the same changes", duplicate)
+	if !pins.Evidence.Fresh() || pins.Head != req.Head {
+		return PinningReceipt{}, fmt.Errorf("the StackRox release branch pins changed or could not be verified; review the updated pins")
 	}
-	if !diff.Evidence.Fresh() {
-		return PinningReceipt{}, diff, fmt.Errorf("could not verify whether an identical PR is open")
+	for component, path := range release.PinPaths(req.Version) {
+		if !release.ValidPinVersion(pins.Versions[component]) {
+			return PinningReceipt{}, fmt.Errorf("could not verify %s at the StackRox release branch head", path)
+		}
+		for _, change := range req.Changes {
+			if change.Path == path && pins.Contents[component] != change.Before {
+				return PinningReceipt{}, fmt.Errorf("the reviewed contents of %s changed; review the updated pins", path)
+			}
+		}
 	}
 	if stillCurrent == nil || !stillCurrent() {
-		return PinningReceipt{}, diff, fmt.Errorf("the selected tags, pins, or image readiness changed; review the updated page")
+		return PinningReceipt{}, fmt.Errorf("the selected tags or pins changed; review the updated page")
 	}
 	d.mu.Lock()
 	allowed := !d.stopped && d.scope == scope && ctx.Err() == nil
 	version := d.version
 	d.mu.Unlock()
 	if !allowed {
-		return PinningReceipt{}, diff, fmt.Errorf("the active release changed or the request was canceled")
+		return PinningReceipt{}, fmt.Errorf("the active release changed or the request was canceled")
 	}
 	number, err := d.options.PinningWriter.OpenPinningPR(ctx, req)
 	receipt := PinningReceipt{}
 	decision := "pinning-pr"
-	result := "Created PR #" + strconv.Itoa(number)
+	result := "Created pinning PR"
 	if err == nil && number > 0 {
 		receipt = PinningReceipt{
 			Number: number, URL: "https://github.com/" + req.Repo + "/pull/" + strconv.Itoa(number),
-			Branch: req.Branch, Changes: slices.Clone(req.Changes), At: d.options.Now(),
 		}
 	} else {
 		if err == nil {
@@ -97,9 +97,9 @@ func (d *Dispatcher) CreatePinningPR(ctx context.Context, req release.PinningReq
 		result = err.Error()
 	}
 	d.mu.Lock()
-	d.logEvent(version, release.Target{Repo: req.Repo, PR: number}, req.Head, decision, req.Branch, result, "user")
+	d.logEvent(version, release.Target{Repo: req.Repo}, req.Head, decision, req.Branch, result, "user")
 	d.mu.Unlock()
-	return receipt, diff, err
+	return receipt, err
 }
 
 func validPinningRequest(req release.PinningRequest) bool {

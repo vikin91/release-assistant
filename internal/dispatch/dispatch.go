@@ -78,6 +78,8 @@ type (
 	scopeKey    struct{}
 	targetState struct {
 		identity         Identity
+		rcPins           *rcPinRequirement
+		rcPinFailure     string
 		planAt           time.Time
 		granted, ignored bool
 		epoch            uint64
@@ -365,6 +367,10 @@ func (d *Dispatcher) offer(s *targetState, p release.Proposal) Offer {
 	switch {
 	case d.stopped:
 		o.Reason = "server stopping"
+	case s.rcPinFailure != "":
+		o.Reason = s.rcPinFailure
+	case s.rcPins != nil && s.rcPins.problem != "":
+		o.Reason = s.rcPins.problem
 	case !d.options.EnableWrites:
 		o.Reason = "writes disabled; restart with -enable-writes to allow retry comments"
 	case s.ignored:
@@ -491,7 +497,7 @@ func (d *Dispatcher) send(ctx context.Context, t release.Target, ids []string, a
 		d.mu.Unlock()
 		return Delivery{}, fmt.Errorf("interactive mode is no longer enabled")
 	}
-	epoch := s.epoch
+	epoch, rcPins := s.epoch, s.rcPins
 	proposal := proposals[0]
 	if batch {
 		var commands []string
@@ -529,6 +535,7 @@ func (d *Dispatcher) send(ctx context.Context, t release.Target, ids []string, a
 	// Partial planner errors do not invalidate independently approved, identified jobs.
 	fresh, _ := d.planner.Plan(ctx, t)
 	identity, readErr := d.reader.ReadTarget(ctx, t)
+	pinProblem := d.verifyRCPins(ctx, rcPins)
 	d.mu.Lock()
 	if d.targets[t] != s || s.epoch != epoch {
 		d.mu.Unlock()
@@ -552,6 +559,13 @@ func (d *Dispatcher) send(ctx context.Context, t release.Target, ids []string, a
 			}
 			matches = matches && slices.ContainsFunc(fresh.Proposals, matchingProposal) && slices.ContainsFunc(s.proposals, matchingProposal)
 		}
+	}
+	if pinProblem != "" {
+		s.rcPinFailure = pinProblem
+		s.message = pinProblem
+		d.event(t, proposal.SHA, "withheld", body, pinProblem, "system")
+		d.mu.Unlock()
+		return Delivery{}, fmt.Errorf("%s", pinProblem)
 	}
 	labelMissing := d.requirePRLabel && t.PR > 0 && (!verified || !identity.CommentLabel || !s.identity.CommentLabel)
 	authorized := s.granted

@@ -104,7 +104,7 @@ func (p pageModel) workflowStatuses() map[string]tabStatus {
 	statuses := map[string]tabStatus{
 		"component-prs":      componentPRs,
 		"component-releases": p.componentReleaseStatus(componentPRs.State == tabComplete),
-		"create-pinning-pr":  p.createPinningStatus(),
+		"create-pinning-pr":  pins,
 		"acs-prs":            acsPRs,
 		"acs-rcs":            p.rcStatus(),
 		"rc-vulnerabilities": p.vulnerabilityStatus(),
@@ -117,7 +117,6 @@ func (p pageModel) workflowStatuses() map[string]tabStatus {
 
 func (p pageModel) prStatus(scope string) tabStatus {
 	status := tabStatus{State: tabComplete, Reason: "All PR decisions are made and included PRs are merged."}
-	pin := p.Snapshot.Config.PinningTarget()
 	undecided := 0
 	seen := make(map[release.Target]bool)
 	listChecked := make(map[string]bool)
@@ -163,10 +162,7 @@ func (p pageModel) prStatus(scope string) tabStatus {
 			inScope = (target.Repo == p.Snapshot.Config.ACS().Repo) == (scope == "acs")
 		}
 		if inScope {
-			if scope == "acs" && target == pin && p.PinningPR != nil {
-				item := pullRequestStatus(p.PinningPR.PR, p.Snapshot.Config.Branch)
-				checks.add(item.State, item.Reason)
-			} else if listChecked[target.Repo] {
+			if listChecked[target.Repo] {
 				checks.add(tabNeedsAttention, fmt.Sprintf("Could not verify included PR #%d.", target.PR))
 			} else {
 				status.add(tabPending, "")
@@ -304,77 +300,18 @@ func (p pageModel) componentImageStatus(name, tag string) tabStatus {
 	return images
 }
 
-func (p pageModel) createPinningStatus() tabStatus {
-	pins := p.Snapshot.Assessment.Pins
-	if duplicate := p.Snapshot.PinningPreview.Duplicate; duplicate > 0 {
-		return tabStatus{State: tabComplete, Reason: fmt.Sprintf("Open PR #%d already proposes the selected pin changes.", duplicate)}
-	}
-	if p.ACS == nil {
-		return tabStatus{State: tabPending}
-	}
-	switch {
-	case pins.PRVersionsStatus == release.Yes:
-		return tabStatus{State: tabComplete, Reason: fmt.Sprintf("Pinning PR #%d contains the selected component versions.", pins.PRNumber)}
-	case pins.BranchStatus == release.Yes:
-		return tabStatus{State: tabComplete, Reason: pins.BranchSummary}
-	case pins.PRVersionsStatus == release.No:
-		return tabStatus{State: tabActionNeeded, Reason: fmt.Sprintf("Pinning PR #%d has different component versions.", pins.PRNumber)}
-	case p.ACS.PinningEvidence.Error != "" || p.ACS.PinningPins.Evidence.Error != "":
-		return tabStatus{State: tabNeedsAttention, Reason: "Unable to verify the pinning PR and its component versions."}
-	case p.PinPRState == "Closed":
-		return tabStatus{State: tabActionNeeded, Reason: "Select or create a replacement for the closed pinning PR."}
-	case pins.PRNumber > 0 || p.Snapshot.PendingPinningPR > 0:
-		return tabStatus{State: tabPending}
-	case p.ACS.PinDiscovery.Evidence.Error != "":
-		return tabStatus{State: tabNeedsAttention, Reason: "Unable to check open ACS PRs for matching pin changes."}
-	case p.ACS.PinDiscovery.Evidence.Fresh():
-		return tabStatus{State: tabActionNeeded, Reason: "Select or create a pinning PR for the selected component versions."}
-	default:
-		return tabStatus{State: tabPending}
-	}
-}
-
 func (p pageModel) pinStatus() tabStatus {
 	pins := p.Snapshot.Assessment.Pins
-	if pins.BranchStatus == release.Yes {
-		return tabStatus{State: tabComplete}
+	switch {
+	case pins.BranchStatus == release.Yes:
+		return tabStatus{State: tabComplete, Reason: pins.BranchSummary}
+	case pins.BranchStatus == release.No:
+		return tabStatus{State: tabActionNeeded, Reason: pins.BranchSummary}
+	case p.ACS != nil && p.ACS.Pins.Evidence.Error != "":
+		return tabStatus{State: tabNeedsAttention, Reason: pins.BranchSummary}
+	default:
+		return tabStatus{State: tabPending, Reason: pins.BranchSummary}
 	}
-	if p.ACS == nil {
-		return tabStatus{State: tabPending}
-	}
-	if p.ACS.Pins.Evidence.Error != "" || p.ACS.PinningEvidence.Error != "" {
-		return tabStatus{State: tabNeedsAttention, Reason: "Unable to verify ACS pinning."}
-	}
-	if p.PinningPR != nil {
-		if p.ACS.PinningPins.Evidence.Error != "" {
-			return tabStatus{State: tabNeedsAttention, Reason: "Unable to verify the versions in the pinning PR."}
-		}
-		pr := p.PinningPR.PR
-		if pr.Evidence.Fresh() && pr.Merged {
-			if pins.BranchStatus == release.No {
-				return tabStatus{State: tabNeedsAttention, Reason: "ACS branch pins still differ after the pinning PR merged."}
-			}
-			return tabStatus{State: tabPending}
-		}
-		status := pullRequestStatus(pr, p.Snapshot.Config.Branch)
-		if status.State == tabNeedsAttention {
-			return status
-		}
-		switch {
-		case pins.PROpen && pins.PRStatus == release.No:
-			if p.Snapshot.Assessment.PinningRecommendation != "" {
-				return tabStatus{State: tabActionNeeded, Reason: "Update the pinning PR with the selected component versions."}
-			}
-			return tabStatus{State: tabPending}
-		case !pins.PROpen || !p.ACS.PinningPins.Evidence.Fresh() || len(pins.PRProblems) > 0:
-			return tabStatus{State: tabPending}
-		}
-		return status
-	}
-	if p.Snapshot.Assessment.PinningRecommendation != "" {
-		return tabStatus{State: tabActionNeeded, Reason: "Create an ACS pinning PR for the selected component versions."}
-	}
-	return tabStatus{State: tabPending}
 }
 
 func (p pageModel) rcStatus() tabStatus {

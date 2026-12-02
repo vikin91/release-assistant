@@ -1,7 +1,6 @@
 package release
 
 import (
-	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -119,11 +118,10 @@ func TestAssessTagScenarios(t *testing.T) {
 
 func TestAssessPinsImagesAndSelection(t *testing.T) {
 	tests := map[string]struct {
-		mutate      func(*Input)
-		condition   string
-		wantStatus  Truth
-		wantReason  string
-		wantPinning string
+		mutate     func(*Input)
+		condition  string
+		wantStatus Truth
+		wantReason string
 	}{
 		"included merge preserves matching pins": {
 			mutate: func(in *Input) {
@@ -134,44 +132,15 @@ func TestAssessPinsImagesAndSelection(t *testing.T) {
 			condition: "ACS release branch pins", wantStatus: Yes,
 			wantReason: "Actual branch pins match selected versions",
 		},
-		"open correct pinning PR waits for merge": {
-			mutate: func(in *Input) {
-				acs := &in.Repositories[0]
-				acs.PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				acs.PinningPins = Pins{Versions: map[string]string{"fact": "0.3.79", "collector": "0.4.12"}, Evidence: freshEvidence()}
-			},
-			condition: "ACS release branch pins", wantStatus: Yes,
-			wantReason: "Actual branch pins match selected versions",
-		},
-		"open correct pinning PR is distinct from actual pins": {
+		"current version files differ from selected tags": {
 			mutate: func(in *Input) {
 				acs := &in.Repositories[0]
 				acs.Pins.Versions["fact"] = "0.3.78"
-				acs.PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				acs.PinningPins = Pins{Versions: map[string]string{"fact": "0.3.79", "collector": "0.4.12"}, Evidence: freshEvidence()}
 			},
 			condition: "ACS release branch pins", wantStatus: No,
 			wantReason: "fact actual 0.3.78, selected 0.3.79",
 		},
-		"update guidance names the open PR and changed pin": {
-			mutate: func(in *Input) {
-				acs := &in.Repositories[0]
-				acs.Pins.Versions["fact"] = "0.3.78"
-				acs.PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				acs.PinningPins = Pins{Versions: map[string]string{"fact": "0.3.78", "collector": "0.4.12"}, Evidence: freshEvidence()}
-			},
-			condition: "ACS release branch pins", wantStatus: No,
-			wantReason:  "fact actual 0.3.78, selected 0.3.79",
-			wantPinning: "Update ACS pinning PR #99 to set pkg/fact/version to 0.3.79.",
-		},
-		"merged pinning PR with matching actual pins is already complete": {
-			mutate: func(in *Input) {
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 100}, Base: in.Config.Branch, State: "closed", Merged: true, Evidence: freshEvidence()}
-			},
-			condition: "ACS release branch pins", wantStatus: Yes,
-			wantReason: "Actual branch pins match selected versions",
-		},
-		"missing image blocks pin update": {
+		"still reports a missing image": {
 			mutate: func(in *Input) {
 				in.Repositories[0].Pins.Versions["fact"] = "0.3.78"
 				in.Inventory.Images[0].Present = No
@@ -194,23 +163,6 @@ func TestAssessPinsImagesAndSelection(t *testing.T) {
 			condition: "image fact ci", wantStatus: "",
 			wantReason: "configured ACS release version",
 		},
-		"new PR guidance names the release branch and changed pin": {
-			mutate: func(in *Input) {
-				in.Repositories[0].Pins.Paths = map[string]string{"fact": "pkg/fact/version", "collector": "pkg/collector/version"}
-				in.Repositories[0].Pins.Versions["fact"] = "0.3.78"
-			},
-			condition: "ACS release branch pins", wantStatus: No,
-			wantReason:  "fact actual 0.3.78, selected 0.3.79",
-			wantPinning: "Create an ACS pinning PR against release-5.0 to set pkg/fact/version to 0.3.79.",
-		},
-		"invalid pin path blocks pinning guidance": {
-			mutate: func(in *Input) {
-				in.Repositories[0].Pins.Paths = map[string]string{"fact": "../../bad;echo", "collector": "pkg/collector/version"}
-				in.Repositories[0].Pins.Versions["fact"] = "0.3.78"
-			},
-			condition: "ACS release branch pins", wantStatus: No,
-			wantReason: "fact actual 0.3.78, selected 0.3.79",
-		},
 	}
 
 	for name, tt := range tests {
@@ -226,9 +178,6 @@ func TestAssessPinsImagesAndSelection(t *testing.T) {
 			}
 			if !strings.Contains(condition.Reason, tt.wantReason) {
 				t.Fatalf("reason %q does not contain %q", condition.Reason, tt.wantReason)
-			}
-			if a.PinningRecommendation != tt.wantPinning {
-				t.Fatalf("pinning recommendation = %q, want %q", a.PinningRecommendation, tt.wantPinning)
 			}
 		})
 	}
@@ -298,8 +247,8 @@ func TestAssessReportsIndependentReleaseEvidence(t *testing.T) {
 				if pr.Status != No || !strings.Contains(pr.Reason, "open on the component release branch") {
 					t.Fatalf("unexpected component PR condition: %+v", pr)
 				}
-				if a.Ready || a.PinningRecommendation != "" {
-					t.Fatal("missing tag choices allowed release readiness or a pinning recommendation")
+				if a.Ready {
+					t.Fatal("missing tag choices allowed release readiness")
 				}
 			},
 		},
@@ -666,233 +615,6 @@ func TestAssessIncludesInformationalACSReleaseImages(t *testing.T) {
 	}
 }
 
-func TestAssessPinSummarySeparatesActualPinsFromPRProposal(t *testing.T) {
-	tests := map[string]struct {
-		mutate         func(*Input)
-		wantBranch     Truth
-		wantPR         Truth
-		wantBranchText string
-		wantPRText     string
-	}{
-		"matching branch and open matching PR": {
-			mutate: func(in *Input) {
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				in.Repositories[0].PinningPins = Pins{Versions: map[string]string{"fact": "0.3.79", "collector": "0.4.12"}, Evidence: freshEvidence()}
-			},
-			wantBranch: Yes, wantPR: "", wantBranchText: "match selected versions", wantPRText: "The open pinning PR sets all selected component versions.",
-		},
-		"matching branch and wrong proposal": {
-			mutate: func(in *Input) {
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				in.Repositories[0].PinningPins = Pins{Versions: map[string]string{"fact": "0.3.78", "collector": "0.4.12"}, Evidence: freshEvidence()}
-			},
-			wantBranch: Yes, wantPR: No, wantBranchText: "match selected versions", wantPRText: "The pinning PR sets FACT_VERSION to 0.3.78; your selected Fact version is 0.3.79.",
-		},
-		"mismatched actual branch names versions": {
-			mutate:     func(in *Input) { in.Repositories[0].Pins.Versions["fact"] = "0.3.78" },
-			wantBranch: No, wantBranchText: "fact actual 0.3.78, selected 0.3.79",
-		},
-		"merged PR requires matching actual branch": {
-			mutate: func(in *Input) {
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 100}, Base: in.Config.Branch, State: "closed", Merged: true, Evidence: freshEvidence()}
-			},
-			wantBranch: Yes, wantPR: Yes, wantPRText: "Merged; actual ACS branch pins match",
-		},
-		"missing actual pins are unknown": {
-			mutate:     func(in *Input) { delete(in.Repositories[0].Pins.Versions, "fact") },
-			wantBranch: "", wantBranchText: "pkg/fact/version is empty or missing",
-		},
-		"wrong PR target branch is no": {
-			mutate: func(in *Input) {
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 101}, Base: "master", State: "open", Evidence: freshEvidence()}
-			},
-			wantBranch: Yes, wantPR: No, wantPRText: "Expected stackrox/stackrox on release-5.0; got stackrox/stackrox on master",
-		},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			in := readyInput()
-			if tt.mutate != nil {
-				tt.mutate(&in)
-			}
-			pins := Assess(in).Pins
-			if pins.BranchStatus != tt.wantBranch || pins.PRStatus != tt.wantPR {
-				t.Fatalf("pin summary statuses = branch %q, PR %q; want %q, %q", pins.BranchStatus, pins.PRStatus, tt.wantBranch, tt.wantPR)
-			}
-			if !strings.Contains(pins.BranchReason, tt.wantBranchText) || !strings.Contains(pins.PRReason, tt.wantPRText) {
-				t.Fatalf("pin summary reasons = branch %q, PR %q", pins.BranchReason, pins.PRReason)
-			}
-			if name == "matching branch and open matching PR" && (pins.PRNumber != 99 || !strings.Contains(pins.PRURL, "github.com/stackrox/stackrox/pull/99")) {
-				t.Fatalf("pinning PR link was not preserved: %+v", pins)
-			}
-		})
-	}
-}
-
-func TestAssessPinSummaryDiagnostics(t *testing.T) {
-	tests := map[string]struct {
-		mutate            func(*Input)
-		wantBranch        string
-		wantBranchSummary string
-		wantPRSummary     string
-		wantPRReason      string
-		branchStatus      Truth
-		prStatus          Truth
-		branchUnknown     bool
-		prUnknown         bool
-		absentBranch      string
-	}{
-		"initial reads are pending": {
-			mutate: func(in *Input) {
-				in.Config.PinningPR = 99
-				in.Repositories[0].Pins = Pins{}
-			},
-			wantBranch:    "Pending: reading ACS release branch version files",
-			wantPRSummary: "Pending: reading pinning PR #99",
-			branchUnknown: true,
-			prUnknown:     true,
-		},
-		"branch request failure is not pending": {
-			mutate: func(in *Input) {
-				in.Repositories[0].Head = ""
-				in.Repositories[0].Evidence = Evidence{Error: "Authentication failed (HTTP 401)"}
-			},
-			wantBranchSummary: "Unable to get the ACS release branch head.",
-			wantBranch:        "Authentication failed (HTTP 401)",
-		},
-		"pinning version file failure names file and cause": {
-			mutate: func(in *Input) {
-				in.Repositories[0].Pins.Versions["fact"] = "0.3.78"
-				in.Config.PinningPR = 99
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				in.Repositories[0].PinningEvidence = freshEvidence()
-				in.Repositories[0].PinningPins = Pins{Paths: map[string]string{"fact": "FACT_VERSION"}, Failures: map[string]string{"fact": "Access denied (HTTP 403)"}, Evidence: Evidence{Error: "Access denied (HTTP 403)"}}
-			},
-			wantPRSummary: "Unable to get FACT_VERSION",
-			wantPRReason:  "FACT_VERSION: Access denied (HTTP 403)",
-		},
-		"pin file authentication failure names cause and file": {
-			mutate: func(in *Input) {
-				in.Repositories[0].Pins.Evidence = Evidence{Known: true, Error: "Authentication failed (HTTP 401)"}
-				in.Repositories[0].Pins.Failures = map[string]string{"fact": "Authentication failed (HTTP 401)"}
-			},
-			wantBranch: "pkg/fact/version: Authentication failed (HTTP 401)",
-		},
-		"pinning PR not found retains configured link": {
-			mutate: func(in *Input) {
-				in.Config.PinningPR = 99
-				in.Repositories[0].PinningEvidence = Evidence{Known: true, Error: "PR not found (HTTP 404)"}
-			},
-			wantPRSummary: "Unable to get PR status and component versions from pinning PR #99",
-			wantPRReason:  "PR not found (HTTP 404)",
-		},
-		"pinning PR rate limit failure": {
-			mutate: func(in *Input) {
-				in.Config.PinningPR = 99
-				in.Repositories[0].PinningEvidence = Evidence{Known: true, Error: "Rate limit exceeded (HTTP 429)"}
-			},
-			wantPRSummary: "Unable to get PR status and component versions from pinning PR #99",
-			wantPRReason:  "Rate limit exceeded (HTTP 429)",
-		},
-		"pinning PR timeout does not report stale open state": {
-			mutate: func(in *Input) {
-				in.Config.PinningPR = 99
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				in.Repositories[0].PinningEvidence = Evidence{Known: true, Error: "Request timed out"}
-			},
-			wantPRSummary: "Unable to get PR status and component versions from pinning PR #99",
-			wantPRReason:  "Request timed out",
-			prUnknown:     true,
-		},
-		"failed component tag discovery does not ask to reselect an existing tag": {
-			mutate: func(in *Input) {
-				in.Repositories[1].Tags = nil
-			},
-			branchStatus: Yes,
-			wantBranch:   "Actual branch pins match selected versions",
-			absentBranch: "Choose Fact tag",
-		},
-		"partial branch pins identify missing file": {
-			mutate: func(in *Input) {
-				delete(in.Repositories[0].Pins.Versions, "fact")
-			},
-			wantBranch: "pkg/fact/version is empty or missing",
-		},
-		"empty branch version file is named": {
-			mutate: func(in *Input) {
-				in.Repositories[0].Pins.Versions["fact"] = ""
-			},
-			wantBranch: "pkg/fact/version is empty or missing",
-		},
-		"missing local tags name the exact selection action": {
-			mutate: func(in *Input) {
-				in.Config.PinningPR = 99
-				in.Choices.Tags["fact"] = ""
-				in.Choices.Tags["collector"] = ""
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 99}, Base: in.Config.Branch, State: "open", Evidence: freshEvidence()}
-				in.Repositories[0].PinningEvidence = freshEvidence()
-				in.Repositories[0].PinningPins = Pins{Versions: map[string]string{"fact": "0.3.79", "collector": "0.4.12"}, Evidence: freshEvidence()}
-			},
-			wantBranch:    "Choose Fact and Collector tags",
-			wantPRSummary: "component tag selection required",
-			wantPRReason:  "Choose Fact and Collector tags",
-		},
-		"merged PR remains verified despite unrelated discovery error": {
-			mutate: func(in *Input) {
-				in.Repositories[0].Evidence.Error = "unrelated tag discovery failed"
-				in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 100}, Base: in.Config.Branch, State: "closed", Merged: true, Evidence: freshEvidence()}
-				in.Repositories[0].PinningEvidence = freshEvidence()
-			},
-			branchStatus:  Yes,
-			prStatus:      Yes,
-			wantBranch:    "match selected versions",
-			wantPRSummary: "Merged; actual ACS branch pins match selected versions",
-		},
-		"actual mismatch stays red": {
-			mutate:       func(in *Input) { in.Repositories[0].Pins.Versions["fact"] = "0.3.78" },
-			branchStatus: No,
-			wantBranch:   "fact actual 0.3.78, selected 0.3.79",
-		},
-	}
-	for name, tt := range tests {
-		t.Run(name, func(t *testing.T) {
-			in := readyInput()
-			if tt.mutate != nil {
-				tt.mutate(&in)
-			}
-			assessment := Assess(in)
-			pins := assessment.Pins
-			if tt.wantBranchSummary != "" && pins.BranchSummary != tt.wantBranchSummary {
-				t.Fatalf("branch summary = %q, want %q", pins.BranchSummary, tt.wantBranchSummary)
-			}
-			if (tt.branchStatus != "" && tt.branchStatus != pins.BranchStatus) || (tt.branchUnknown && pins.BranchStatus != "") {
-				t.Fatalf("branch status = %q, want %q (%s)", pins.BranchStatus, tt.branchStatus, pins.BranchReason)
-			}
-			if (tt.prStatus != "" && tt.prStatus != pins.PRStatus) || (tt.prUnknown && pins.PRStatus != "") {
-				t.Fatalf("PR status = %q, want %q (%s)", pins.PRStatus, tt.prStatus, pins.PRReason)
-			}
-			if tt.wantBranch != "" && !strings.Contains(pins.BranchReason, tt.wantBranch) {
-				t.Fatalf("branch reason %q does not contain %q", pins.BranchReason, tt.wantBranch)
-			}
-			if tt.absentBranch != "" && strings.Contains(pins.BranchReason, tt.absentBranch) {
-				t.Fatalf("branch reason %q unexpectedly contains %q", pins.BranchReason, tt.absentBranch)
-			}
-			if tt.wantPRSummary != "" && !strings.Contains(pins.PRSummary, tt.wantPRSummary) {
-				t.Fatalf("PR summary %q does not contain %q", pins.PRSummary, tt.wantPRSummary)
-			}
-			if tt.wantPRReason != "" && !strings.Contains(pins.PRReason, tt.wantPRReason) {
-				t.Fatalf("PR reason %q does not contain %q", pins.PRReason, tt.wantPRReason)
-			}
-			if strings.Contains(pins.BranchSummary, "have not been compared") || strings.Contains(pins.PRSummary, "not verified") {
-				t.Fatalf("pin summary contains vague diagnostics: %+v", pins)
-			}
-			if in.Config.PinningPR > 0 && pins.PRURL != "https://github.com/stackrox/stackrox/pull/"+fmt.Sprint(in.Config.PinningPR) {
-				t.Fatalf("configured pinning PR URL was not retained: %q", pins.PRURL)
-			}
-		})
-	}
-}
-
 func TestPublicImageStatusDoesNotGateComponentReadiness(t *testing.T) {
 	in := readyInput()
 	const ref = "quay.io/stackrox-io/fact:0.3.79"
@@ -965,6 +687,7 @@ func readyInput() Input {
 		{Name: "collector", Repo: "stackrox/collector", Branch: "release-0.4", Stream: "0.4"},
 	}}
 	acs := Repository{Source: config.ACS(), Head: "acs-head", Evidence: freshEvidence(), Pins: Pins{
+		Head:     "acs-head",
 		Versions: map[string]string{"fact": "0.3.79", "collector": "0.4.12"},
 		Paths:    map[string]string{"fact": "pkg/fact/version", "collector": "pkg/collector/version"}, Evidence: freshEvidence(),
 	}}
@@ -1022,26 +745,6 @@ func TestReleaseGuideWithAnIncludedPR(t *testing.T) {
 		t.Fatal("component release instructions missing")
 	}
 }
-func TestPinningRecommendationCanReplaceCurrentPrereleasePins(t *testing.T) {
-	in := readyInput()
-	in.Repositories[0].Pins.Versions["fact"] = "0.3.80-1-gabcdef"
-	a := Assess(in)
-	if !strings.Contains(a.PinningRecommendation, "pkg/fact/version to 0.3.79") {
-		t.Fatal("recommendation omitted the replacement for the prerelease pin")
-	}
-}
-
-func TestChangedPinningPRInputDoesNotReuseEarlierProposal(t *testing.T) {
-	in := readyInput()
-	in.Config.PinningPR = 200
-	in.Repositories[0].Pins.Versions["fact"] = "0.3.78"
-	in.Repositories[0].PinningPR = &PR{Target: Target{Repo: "stackrox/stackrox", PR: 100}, State: "open", Base: in.Config.Branch, Evidence: freshEvidence()}
-	a := Assess(in)
-	if a.PinningRecommendation != "" || !strings.Contains(a.Pins.PRSummary, "Pending: reading pinning PR #200") {
-		t.Fatal("old pinning target reused", a)
-	}
-}
-
 func TestAssessIncompletePatternSetPreservesIndependentImageResults(t *testing.T) {
 	in := readyInput()
 	in.Inventory.Evidence.Known = false
@@ -1049,7 +752,7 @@ func TestAssessIncompletePatternSetPreservesIndependentImageResults(t *testing.T
 	in.Inventory.Images[1].Evidence.Known = false
 	in.Inventory.Images[1].Evidence.Error = in.Inventory.Evidence.Error
 	a := Assess(in)
-	if imageStatusByRef(t, a, in.Inventory.Images[0].Reference).Status != Yes || imageStatusByRef(t, a, in.Inventory.Images[1].Reference).Status != "" || a.Ready || a.PinningRecommendation != "" {
+	if imageStatusByRef(t, a, in.Inventory.Images[0].Reference).Status != Yes || imageStatusByRef(t, a, in.Inventory.Images[1].Reference).Status != "" || a.Ready {
 		t.Fatalf("partial image resolution lost independent results or permitted readiness: %+v", a)
 	}
 	// An incomplete expected image set cannot be accepted even if every returned row is available.
@@ -1059,20 +762,14 @@ func TestAssessIncompletePatternSetPreservesIndependentImageResults(t *testing.T
 	}
 }
 
-func TestAssessUnreadPinningPRRetainsSuppliedLink(t *testing.T) {
-	in := readyInput()
-	in.Config.PinningPR = 123
-	a := Assess(in)
-	if a.Pins.PRNumber != 123 || a.Pins.PRURL != "https://github.com/stackrox/stackrox/pull/123" || a.Pins.PRStatus != "" {
-		t.Fatalf("unread PR summary: %+v", a.Pins)
-	}
-}
-
 func TestImageAvailabilityDoesNotDependOnGitHubObservations(t *testing.T) {
 	for name, mutate := range map[string]func(*Input){
 		"no repository observations":        func(in *Input) { in.Repositories = nil },
 		"component repository inaccessible": func(in *Input) { in.Repositories[1].Evidence = Evidence{Error: "GitHub unavailable"} },
-		"ACS repository inaccessible":       func(in *Input) { in.Repositories[0].Evidence = Evidence{Error: "GitHub unavailable"} },
+		"ACS repository inaccessible": func(in *Input) {
+			in.Repositories[0].Head = ""
+			in.Repositories[0].Evidence = Evidence{Error: "GitHub unavailable"}
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := readyInput()
@@ -1083,7 +780,7 @@ func TestImageAvailabilityDoesNotDependOnGitHubObservations(t *testing.T) {
 					t.Errorf("registry result depends on source availability: %+v", image)
 				}
 			}
-			if result.Ready || result.PinningRecommendation != "" {
+			if result.Ready {
 				t.Fatal("image availability bypassed unknown GitHub readiness prerequisites")
 			}
 		})

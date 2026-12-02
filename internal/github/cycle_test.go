@@ -100,16 +100,13 @@ func TestDiscoverRequestBudgetPreservesPartialResults(t *testing.T) {
 
 func TestDiscoverReservesReadsForACSPins(t *testing.T) {
 	client, request, counts := discoveryFixture(t, 100, 500, 20)
-	request.Source.Name, request.Version, request.PinningPR = "acs", "4.10.1", 44
+	request.Source.Name, request.Version = "acs", "4.10.1"
 	handler := client.http.Transport.(fakeTransport).handler
 	client.http.Transport = fakeTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/contents/"):
 			counts["pins"]++
 			_ = json.NewEncoder(w).Encode(map[string]string{"encoding": "base64", "content": base64.StdEncoding.EncodeToString([]byte("0.3.1"))})
-		case strings.HasSuffix(r.URL.Path, "/pulls/44"):
-			counts["pinning_pr"]++
-			_, _ = w.Write([]byte(pinningPRJSON("open", false, "pin-head", "release", "pin versions", false)))
 		case strings.Contains(r.URL.Path, "/git/matching-refs/tags/"):
 			_, _ = w.Write([]byte(`[]`))
 		case r.URL.Path == "/repos/acme/fact/milestones":
@@ -129,10 +126,10 @@ func TestDiscoverReservesReadsForACSPins(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "request budget limit reached") || total > maxDiscoveryRequests {
 		t.Fatalf("requests=%d error=%v", total, err)
 	}
-	if !repo.Pins.Evidence.Fresh() || !repo.PinningEvidence.Fresh() || !repo.PinningPins.Evidence.Fresh() || len(repo.PinningPins.Versions) != 3 {
+	if !repo.HasCurrentPins() || len(repo.Pins.Versions) != 3 {
 		t.Fatalf("inventory exhausted the pinning reserve: %+v", repo)
 	}
-	t.Logf("requests=%d inventory_incomplete=true branch_pins_fresh=true PR_pins_fresh=true", total)
+	t.Logf("requests=%d inventory_incomplete=true branch_pins_fresh=true", total)
 }
 
 func TestDiscoveryBudgetDoesNotHidePaginationLimits(t *testing.T) {

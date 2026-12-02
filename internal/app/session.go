@@ -31,10 +31,8 @@ type (
 		KonfluxProbe func(context.Context) konflux.Health
 		// Conforma provides optional developer policy findings alongside image scans.
 		Conforma conforma.Reader
-		// ReleaseState persists the user's PR, tag, and pinning choices across sessions.
+		// ReleaseState persists the user's PR and tag choices across sessions.
 		ReleaseState *ReleaseState
-		// PinningPROverride indicates that the initial pinning PR was explicitly supplied.
-		PinningPROverride bool
 		// Profiles enables saved release navigation over the session.
 		Profiles bool
 	}
@@ -93,8 +91,6 @@ type (
 		ComponentTagNames map[string]ComponentTagNames
 		// ComponentTagActions describes outstanding manual tag reads by component.
 		ComponentTagActions map[string]string
-		// PendingPinningPR holds the saved PR number until discovery verifies its branch.
-		PendingPinningPR int
 		// Loading keeps the dashboard refreshing during startup and while included ACS PRs await CI results.
 		Loading bool
 		// RCRefreshing reports an on-demand RC discovery request.
@@ -103,9 +99,9 @@ type (
 		ImagesRefreshing bool
 		// Monitoring reports whether this snapshot comes from the active release.
 		Monitoring bool
-		// PinningPreview reflects the current tags, images, and duplicate evidence.
+		// PinningPreview reflects the current tags and branch pins.
 		PinningPreview PinningPreview
-		// CreatedPinningPR restores the last successful creation for the release.
+		// CreatedPinningPR holds the confirmation for the current session.
 		CreatedPinningPR dispatch.PinningReceipt
 		// ResumedAt identifies the latest activation of previously observed work.
 		ResumedAt time.Time
@@ -160,34 +156,32 @@ type (
 		dashboardDirty bool
 	}
 	releaseWork struct {
-		config           release.Config
-		choices          release.Choices
-		repos            map[string]release.Repository
-		plans            map[release.Target]release.Plan
-		prRefreshHeads   map[release.Target]string
-		tagChecks        map[string]tagCheckObservation
-		manualRetries    map[release.Target]release.ManualRetryReport
-		prRetryChecks    map[release.Target]PRRetryCheck
-		prListRefreshes  map[string]PRListRefresh
-		pendingPRChecks  map[release.Target]bool
-		retestQueue      []RetestItem
-		retestLog        []RetestDecision
-		nextRetestID     uint64
-		inventory        release.Inventory
-		imageRefresh     uint64
-		rcRefresh        uint64
-		imageReads       int
-		confirmedSHAs    map[string]string
-		pendingTags      map[string]savedComponentTag
-		tagInitialized   map[string]bool
-		polls            map[pollID]pollRecord
-		initiallyLoaded  map[string]bool
-		priorPinChoice   release.Choice
-		readErrors       map[string]string
-		errorText        string
-		history          []Cycle
-		pendingPinningPR int
-		resumedAt        time.Time
+		config          release.Config
+		choices         release.Choices
+		repos           map[string]release.Repository
+		plans           map[release.Target]release.Plan
+		prRefreshHeads  map[release.Target]string
+		tagChecks       map[string]tagCheckObservation
+		manualRetries   map[release.Target]release.ManualRetryReport
+		prRetryChecks   map[release.Target]PRRetryCheck
+		prListRefreshes map[string]PRListRefresh
+		pendingPRChecks map[release.Target]bool
+		retestQueue     []RetestItem
+		retestLog       []RetestDecision
+		nextRetestID    uint64
+		inventory       release.Inventory
+		imageRefresh    uint64
+		rcRefresh       uint64
+		imageReads      int
+		confirmedSHAs   map[string]string
+		pendingTags     map[string]savedComponentTag
+		tagInitialized  map[string]bool
+		polls           map[pollID]pollRecord
+		initiallyLoaded map[string]bool
+		readErrors      map[string]string
+		errorText       string
+		history         []Cycle
+		resumedAt       time.Time
 
 		componentTagHistory   map[string]componentTagHistory
 		componentTagNames     map[string]ComponentTagNames
@@ -250,10 +244,6 @@ func New(d Discoverer, p RetryPlanner, i Inspector, dispatcher *dispatch.Dispatc
 		} else {
 			s.restorePRChoices()
 			s.restoreComponentTags(s.options.ReleaseState)
-			if !o.PinningPROverride && s.config.PinningPR == 0 && !s.config.DetectPinningPR {
-				s.pendingPinningPR = o.ReleaseState.restorePinningChoice(&s.config)
-			}
-			s.includePinningPR()
 		}
 	}
 	return s
@@ -332,9 +322,6 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 	if a.Kind == "create-pinning-pr" {
 		return s.createPinningPR(ctx, a)
 	}
-	if a.Kind == "use-pinning-pr" {
-		return s.confirmPinningPR(ctx, a)
-	}
 	if a.Kind == "check-pr-retries" {
 		return s.checkPRRetries(ctx, a)
 	}
@@ -385,30 +372,16 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 		if err = a.Config.Validate(); err != nil {
 			return err
 		}
-		pendingPinningPR, err := s.configurePinningChoice(&a.Config)
-		if err != nil {
-			return err
-		}
 		sameContext := s.config.Version == a.Config.Version && s.config.Branch == a.Config.Branch && slices.Equal(s.config.Components, a.Config.Components)
-		pinChanged := !sameContext || s.config.PinningPR != a.Config.PinningPR || s.pendingPinningPR != pendingPinningPR
-		if sameContext {
-			if pinChanged {
-				s.clearPinningSelection()
-			}
-			s.generation++
-		} else {
+		if !sameContext {
 			s.dispatcher.Reset()
 			s.releaseWork = newReleaseWork()
-			s.generation++
 		}
+		s.generation++
 		s.config = a.Config
-		s.pendingPinningPR = pendingPinningPR
 		if !sameContext {
 			s.restorePRChoices()
 			s.restoreComponentTags(s.options.ReleaseState)
-		}
-		if pinChanged {
-			s.includePinningPR()
 		}
 		s.config.Components = slices.Clone(a.Config.Components)
 		s.polls = make(map[pollID]pollRecord)
@@ -434,9 +407,6 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 		if a.Kind == "choice" {
 			if a.Target.PR < 1 || a.Target.Tag != "" {
 				return fmt.Errorf("invalid pull request target")
-			}
-			if a.Target == s.config.PinningTarget() {
-				return fmt.Errorf("the confirmed pinning PR is always included")
 			}
 			if s.choices.PRs[a.Target] != release.Ignored && !s.hasTarget(a.Target) {
 				if _, pr := s.displayedPR(a.Target); pr.Target != a.Target {
@@ -665,10 +635,9 @@ func (s *Session) setPRChoice(target release.Target, sha string, choice release.
 
 func (s *Session) bulkPRTargets(source release.Source, choice release.Choice) map[release.Target]string {
 	targets := make(map[release.Target]string)
-	pinning := s.config.PinningTarget()
 	for _, pr := range s.repos[source.Name].PRs {
 		current := s.choices.PRs[pr.Target]
-		if pr.Target.Repo != source.Repo || pr.Target == pinning || current == choice || !pr.Selectable(current) {
+		if pr.Target.Repo != source.Repo || current == choice || !pr.Selectable(current) {
 			continue
 		}
 		targets[pr.Target] = pr.SHA
@@ -714,7 +683,7 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	choices.Acknowledged = maps.Clone(choices.Acknowledged)
 	x := Snapshot{
 		RefreshIntervals: maps.Clone(s.options.RefreshIntervals), Config: c, Choices: choices, Error: work.errorText, Generation: s.generation,
-		PendingPinningPR: work.pendingPinningPR, ResumedAt: work.resumedAt,
+		ResumedAt:  work.resumedAt,
 		Monitoring: active, Interactive: true, PRRetryChecks: make(map[release.Target]PRRetryCheck, len(work.prRetryChecks)),
 	}
 	x.RCVulnerabilities = work.vulnerabilityReviews()
@@ -836,7 +805,6 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	if work.createdPinningPR.Number != 0 {
 		x.CreatedPinningPR = work.createdPinningPR
 	}
-	x.CreatedPinningPR.Changes = slices.Clone(x.CreatedPinningPR.Changes)
 	return x
 }
 func (s *Session) fillSharedSnapshot(x *Snapshot) {
@@ -877,16 +845,6 @@ func cloneRepository(r release.Repository) release.Repository {
 	r.PreviousPins.Contents = maps.Clone(r.PreviousPins.Contents)
 	r.PreviousPins.Paths = maps.Clone(r.PreviousPins.Paths)
 	r.PreviousPins.Failures = maps.Clone(r.PreviousPins.Failures)
-	r.PinDiscovery.Files = maps.Clone(r.PinDiscovery.Files)
-	r.PinningPins.Versions = maps.Clone(r.PinningPins.Versions)
-	r.PinningPins.Contents = maps.Clone(r.PinningPins.Contents)
-	r.PinningPins.Paths = maps.Clone(r.PinningPins.Paths)
-	r.PinningPins.Failures = maps.Clone(r.PinningPins.Failures)
-	if r.PinningPR != nil {
-		p := *r.PinningPR
-		p.Checks = slices.Clone(p.Checks)
-		r.PinningPR = &p
-	}
 	return r
 }
 
@@ -974,15 +932,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 		}
 	}
 	if source.Name == "acs" {
-		request.PinningPR = max(c.PinningPR, s.pendingPinningPR)
 		request.PreviousCandidate = s.repos["acs"].Candidate
-		if request.Reads(ReadPRs) && !work.prListRefresh {
-			request.DetectPinningPR = c.PinningPR == 0
-			request.ComparePinDiffs = s.dispatcher.PinningAvailable()
-			if request.DetectPinningPR || request.ComparePinDiffs {
-				request.PreviousPinFiles = s.previousPinFiles(s.repos["acs"])
-			}
-		}
 	}
 	if source.Name == "acs" && request.Reads(ReadRC) && scoped && s.duringStartup() && s.repos[source.Name].Candidate.Target.Tag == "" {
 		request.CandidateProgress = func(head string, candidate release.Candidate) {
@@ -1004,9 +954,6 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 	}
 	revision := s.workRevision
 	for t, choice := range s.choices.PRs {
-		if t.PR > 0 && t.PR == request.PinningPR && t.Repo == source.Repo && source.Name == "acs" && request.Reads(ReadPins) {
-			continue
-		}
 		if t.Repo == source.Repo {
 			if choice == release.Ignored || (choice == release.Excluded && !work.prListRefresh) {
 				request.Ignored = append(request.Ignored, t)
@@ -1081,7 +1028,8 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			s.mu.Unlock()
 			return fmt.Errorf("the component branch changed during tag verification")
 		}
-		if err != nil && r.Head == "" {
+		branchReadFailed := err != nil && r.Head == ""
+		if branchReadFailed {
 			if !scoped {
 				r = retainDiscoveryFailure(old, r, err)
 			} else {
@@ -1092,8 +1040,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 					r.Evidence = release.Evidence{At: time.Now(), Error: err.Error()}
 				}
 				if request.Reads(ReadPins) {
-					retained := retainDiscoveryFailure(old, r, err)
-					r.Pins, r.PinningPR, r.PinningPins, r.PinningEvidence = retained.Pins, retained.PinningPR, retained.PinningPins, retained.PinningEvidence
+					r.Pins = retainDiscoveryFailure(old, r, err).Pins
 				}
 			}
 		}
@@ -1115,13 +1062,10 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 		if scoped {
 			r = mergeDiscovery(old, r, request)
 		}
-		r.Source = source
-		if request.DetectPinningPR && request.Reads(ReadPRs) {
-			if err != nil && r.PinDiscovery.Evidence.At.IsZero() {
-				r.PinDiscovery.Evidence = release.Evidence{At: time.Now(), Error: err.Error()}
-			}
-			s.logPinDiscovery(old.PinDiscovery, r.PinDiscovery)
+		if branchReadFailed && source.Name == "acs" {
+			r.Pins.Evidence.Known = false
 		}
+		r.Source = source
 		if err != nil {
 			if source.Name != "acs" && !scoped {
 				r.TagsPending = true
@@ -1261,8 +1205,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			}
 		}
 		restored := s.verifySavedTag(source, r.Tags)
-		pinRestored := source.Name == "acs" && request.Reads(ReadPins) && s.verifySavedPinningPR(request.PinningPR, r.PinningPR)
-		if s.initializePinnedTags() || restored || pinRestored {
+		if s.initializePinnedTags() || restored {
 			select {
 			case s.changed <- struct{}{}:
 			default:
@@ -1290,7 +1233,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 	r := s.repos[source.Name]
 	var targets []release.Target
 	for _, p := range r.PRs {
-		if work.plans && s.choices.PRs[p.Target] != release.Ignored && s.choices.PRs[p.Target] != release.Excluded && (!scoped || s.choices.PRs[p.Target] == release.Included || p.Target == c.PinningTarget()) && p.State == "open" {
+		if work.plans && s.choices.PRs[p.Target] != release.Ignored && s.choices.PRs[p.Target] != release.Excluded && (!scoped || s.choices.PRs[p.Target] == release.Included) && p.State == "open" {
 			targets = append(targets, p.Target)
 		}
 	}
@@ -1328,9 +1271,6 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 		plan, err := readPlan(ctx, target)
 		if target.PR > 0 && plan.SHA != "" {
 			s.refreshChangedPRHead(ctx, generation, revision, source, target, plan.SHA)
-		}
-		if imageErr := s.inspectPinningImages(ctx, generation, &plan); imageErr != nil {
-			errs = append(errs, fmt.Errorf("checking built images for %s: %w", consoleRevision(target, plan.SHA), imageErr))
 		}
 		if canceled(ctx) {
 			return ctx.Err()

@@ -22,7 +22,7 @@ func TestReleaseProfilesResumeOnlyDuePolls(t *testing.T) {
 	b := configuration()
 	b.Version, b.Branch = "5.1.1", "release-5.1"
 	for _, c := range []release.Config{a, b, a} {
-		if err := state.SetInitialRelease(c, false); err != nil {
+		if err := state.SetInitialRelease(c); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -101,7 +101,7 @@ func TestReleaseProfilesSaveDraftsRejectDuplicateAndRemoveActive(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := configuration()
-	if err := state.SetInitialRelease(config, false); err != nil {
+	if err := state.SetInitialRelease(config); err != nil {
 		t.Fatal(err)
 	}
 	_, f := newFixture()

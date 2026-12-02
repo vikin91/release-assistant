@@ -321,7 +321,7 @@ func TestRCTabLinksReleaseWorkflowBeforeFirstRC(t *testing.T) {
 	}
 }
 
-func TestRCTabShowsPostCandidateCommitsAndPRsWithoutPinning(t *testing.T) {
+func TestRCTabShowsPostCandidateCommitsAndPRs(t *testing.T) {
 	for name, tc := range map[string]struct {
 		ahead   int
 		prError string
@@ -340,7 +340,6 @@ func TestRCTabShowsPostCandidateCommitsAndPRsWithoutPinning(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := workflowStatusSnapshot()
-			s.Config.PinningPR = 0
 			rc := &s.Repositories[len(s.Repositories)-1].Candidate
 			rc.Ahead, rc.PRError = tc.ahead, tc.prError
 			if tc.ahead == 2 {

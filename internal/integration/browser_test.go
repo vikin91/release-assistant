@@ -25,13 +25,13 @@ import (
 )
 
 type browserFixture struct {
-	mu                  sync.Mutex
-	step, writes        int
-	failGitHub          bool
-	noTags              bool
-	vulnerabilityReview bool
-	pinningFailure      string
-	branches            map[string]string
+	mu                       sync.Mutex
+	step, writes, pinningPRs int
+	failGitHub               bool
+	noTags                   bool
+	vulnerabilityReview      bool
+	pinReadFailed            bool
+	branches                 map[string]string
 }
 
 func observation() release.Evidence {
@@ -72,9 +72,7 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 	f.branches[r.Source.Repo] = r.Source.Branch
 	repository := release.Repository{Source: r.Source, Head: r.Source.Name + "-tag", Evidence: observation()}
 	if r.Source.Name == "acs" {
-		if f.vulnerabilityReview && f.step > 0 {
-			repository.Head = "acs-rc1"
-		}
+		repository.Head = f.acsHead()
 		if r.Reads(app.ReadRC) {
 			repository.Candidate = release.Candidate{
 				Target: release.Target{Repo: r.Source.Repo, Tag: strings.TrimPrefix(r.Version, "v") + "-rc.0"},
@@ -99,54 +97,16 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 			}
 		}
 		repository.PRs = []release.PR{pr}
-		// The fixture pin PR can be reviewed before a number or component tag is selected.
-		pin := release.PR{Target: release.Target{Repo: r.Source.Repo, PR: 202}, Title: "Fixture: component versions", State: "open", MergeState: "clean", Base: r.Source.Branch, SHA: "pin-head", Evidence: observation()}
-		if f.step < 3 && r.PinningPR != pin.Target.PR {
-			repository.PRs = append(repository.PRs, pin)
-		}
-		if r.DetectPinningPR && r.Reads(app.ReadPRs) {
-			repository.PinDiscovery = release.PinDiscovery{Files: make(map[int]release.PinFileMatch), Evidence: observation()}
-			if f.step < 3 {
-				repository.PinDiscovery.Files[202] = release.PinFileMatch{Head: pin.SHA, Base: repository.Head, Reason: "Changes FACT_VERSION and COLLECTOR_VERSION."}
-			}
-		}
-		repository.PreviousPins = release.Pins{Versions: map[string]string{"fact": "0.4.6", "collector": "3.26.4"}, Evidence: observation()}
-		versions := map[string]string{"fact": "0.4.6", "collector": "3.26.4"}
+		update := release.PR{Target: release.Target{Repo: r.Source.Repo, PR: 202}, Title: "Fixture: update component version files",
+			State: "open", MergeState: "clean", Base: r.Source.Branch, SHA: "pin-head", Evidence: observation()}
 		if f.step >= 3 {
-			versions = map[string]string{"fact": "0.4.8", "collector": "3.26.5"}
+			update.State, update.Merged, update.MergeSHA = "merged", true, "acs-pinned"
 		}
-		if r.PinningPR > 0 {
-			repository.PinningEvidence = observation()
-			repository.PinningPR = &release.PR{
-				Target: release.Target{Repo: r.Source.Repo, PR: r.PinningPR},
-				Base:   r.Source.Branch, State: "closed", Merged: true, SHA: "pin-head", MergeSHA: "pin-merge",
-				URL: "https://github.com/" + r.Source.Repo + "/pull/" + strconv.Itoa(r.PinningPR), Evidence: observation(),
-			}
-			if (r.PinningPR == 202 || os.Getenv("ACS_BROWSER_PINNING_OPEN") == "1") && f.step < 3 {
-				repository.PinningPR.State, repository.PinningPR.Merged = "open", false
-				repository.PinningPR.ChecksEvidence = observation()
-				repository.PinningPR.Checks = []release.Check{{Name: "CI build", Status: "completed", Conclusion: "success", URL: "https://example.com/ci-build", Required: release.Yes}, {Name: "Red Hat Konflux / main-on-push", Status: "completed", Conclusion: "failure", URL: "https://example.com/main-build", Required: release.Yes}}
-				if f.step >= 2 {
-					repository.PinningPR.Checks[1].Conclusion = "success"
-				}
-				repository.PRs = append(repository.PRs, *repository.PinningPR)
-			}
-			repository.PinningPins = release.Pins{Versions: map[string]string{"fact": "0.4.7", "collector": "3.26.5"}, Paths: map[string]string{"fact": "FACT_VERSION", "collector": "COLLECTOR_VERSION"}, Evidence: observation()}
-			switch f.pinningFailure {
-			case "auth":
-				repository.PinningPR = nil
-				repository.PRs = []release.PR{pr}
-				repository.PinningEvidence.Known = false
-				repository.PinningEvidence.Error = "Authentication failed; GitHub rejected the token (HTTP 401)."
-				repository.PinningPins = release.Pins{Evidence: repository.PinningEvidence}
-			case "file":
-				delete(repository.PinningPins.Versions, "fact")
-				repository.PinningPins.Failures = map[string]string{"fact": "Not found or inaccessible with the current GitHub token (HTTP 404)."}
-				repository.PinningPins.Evidence.Known = false
-				repository.PinningPins.Evidence.Error = "FACT_VERSION: " + repository.PinningPins.Failures["fact"]
-			}
+		repository.PRs = append(repository.PRs, update)
+		repository.PreviousPins = release.Pins{Versions: map[string]string{"fact": "0.4.6", "collector": "3.26.4"}, Evidence: observation()}
+		if r.Reads(app.ReadPins) {
+			repository.Pins = f.pins(repository.Head, r.Version)
 		}
-		repository.Pins = release.Pins{Versions: versions, Paths: map[string]string{"fact": "FACT_VERSION", "collector": "COLLECTOR_VERSION"}, Evidence: observation()}
 		return repository, nil
 	}
 	version := "3.26.5"
@@ -206,12 +166,8 @@ func (f *browserFixture) PlanRetries(ctx context.Context, target release.Target)
 
 func (f *browserFixture) Plan(_ context.Context, t release.Target) (release.Plan, error) {
 	f.mu.Lock()
-	pinningFailure := f.pinningFailure
 	step := f.step
 	f.mu.Unlock()
-	if pinningFailure == "auth" && t.Repo == "stackrox/stackrox" && t.PR > 0 && t.PR != 201 {
-		return release.Plan{Target: t}, fmt.Errorf("GitHub authentication failed (HTTP 401)")
-	}
 	var sha string
 	if t.Tag != "" {
 		if t.Repo == "stackrox/stackrox" {
@@ -242,19 +198,14 @@ func (f *browserFixture) Plan(_ context.Context, t release.Target) (release.Plan
 		p.Action = "Retest"
 		p.Proposals = []release.Proposal{proposal}
 		p.Runs = []release.Run{{Job: proposal.Job, ID: proposal.RunID, Status: "completed", Outcome: "failure", Eligible: true, URL: "https://example.com/fixture-run"}}
-		if t.Repo == "stackrox/stackrox" {
-			p.Runs[0].Image = release.Image{Reference: "quay.io/rhacs-eng/release-main@sha256:" + strings.Repeat("a", 64), Evidence: observation()}
-			p.Runs = append(p.Runs, release.Run{Job: "roxctl-on-push", ID: "fixture-run-2", Status: "completed", Outcome: "failure", URL: "https://example.com/roxctl-build", Image: release.Image{Reference: "quay.io/rhacs-eng/release-roxctl@sha256:" + strings.Repeat("b", 64), Evidence: observation()}})
-			if t.PR != 201 && step >= 2 {
-				p.Action = "None"
-				p.Message = "Pinning checks passed; checking reported output images."
-				p.Proposals = nil
-				for i := range p.Runs {
-					p.Runs[i].Outcome, p.Runs[i].Eligible = "success", false
-				}
-			}
-		}
 		p.Advisories = []release.Advisory{{ID: "fixture-policy-1", Message: "Conforma fixture finding; human review required", URL: "https://example.com/finding"}}
+	}
+	if t.Tag != "" && t.Repo == "stackrox/stackrox" && !strings.HasPrefix(t.Tag, "4.10.12") {
+		proposal := release.Proposal{Target: t, SHA: sha, Job: "main-on-push", RunID: "fixture-rc-run",
+			Payload: "/retest main-on-push tag:" + t.Tag}
+		p.Action = "Retest"
+		p.Proposals = []release.Proposal{proposal}
+		p.Runs = []release.Run{{Job: proposal.Job, ID: proposal.RunID, Status: "completed", Outcome: "failure", Eligible: true}}
 	}
 	if os.Getenv("ACS_BROWSER_START_FAILURES") == "1" && t.Repo == "stackrox/stackrox" && t.PR > 0 && t.PR != 201 && step < 2 {
 		p.Action, p.Message, p.Proposals = "Wait", "Checks on this commit reported PipelineRun creation failures.", nil
@@ -287,7 +238,7 @@ func (f *browserFixture) ReadTarget(ctx context.Context, t release.Target) (disp
 		if t.PR == 201 {
 			open = f.step < 4
 		} else {
-			open = f.step < 3 && os.Getenv("ACS_BROWSER_PINNING_OPEN") == "1"
+			open = f.step < 3
 		}
 	}
 	return dispatch.Identity{Target: t, SHA: p.SHA, Base: base, Open: open, CommentLabel: t.Repo == "stackrox/stackrox" && t.PR == 201, Evidence: observation()}, nil
@@ -312,11 +263,6 @@ func (f *browserFixture) InspectComponents(ctx context.Context, config release.C
 	f.mu.Unlock()
 	client := &http.Client{Transport: browserRegistryTransport{componentsPresent: present}}
 	return images.New(client, "", "").InspectComponents(ctx, config, tags)
-}
-
-func (f *browserFixture) InspectReference(ctx context.Context, reference string) (release.Image, error) {
-	client := &http.Client{Transport: browserRegistryTransport{componentsPresent: !strings.Contains(reference, "release-roxctl")}}
-	return images.New(client, "", "").InspectReference(ctx, reference)
 }
 
 type browserRegistryTransport struct{ componentsPresent bool }
@@ -395,7 +341,7 @@ func TestBrowserFixture(t *testing.T) {
 		t.Skip("set ACS_BROWSER_FIXTURE to exercise the browser with fixture services")
 	}
 	f := &browserFixture{noTags: os.Getenv("ACS_BROWSER_NO_TAGS") == "1", vulnerabilityReview: os.Getenv("ACS_BROWSER_VULNERABILITIES") == "1"}
-	dispatcher := dispatch.New(f, f, f, dispatch.Options{EnableWrites: os.Getenv("ACS_BROWSER_ENABLE_WRITES") == "1", Gap: time.Minute})
+	dispatcher := dispatch.New(f, f, f, dispatch.Options{EnableWrites: os.Getenv("ACS_BROWSER_ENABLE_WRITES") == "1", PinningWriter: f, Gap: time.Minute})
 	options := app.Options{GitHubReads: githubread.New(nil), Poll: 100 * time.Millisecond, Discovery: 100 * time.Millisecond}
 	if f.vulnerabilityReview {
 		options.Initial = release.Config{Version: "4.10.12", Branch: "release-4.10", Components: release.DefaultsFor("4.10.12")}
@@ -434,9 +380,9 @@ func TestBrowserFixture(t *testing.T) {
 				f.mu.Unlock()
 			case "finish":
 				once.Do(func() { close(done) })
-			case "pin-auth", "pin-file", "pin-recover":
+			case "pin-file", "pin-recover":
 				f.mu.Lock()
-				f.pinningFailure = strings.TrimPrefix(r.FormValue("action"), "pin-")
+				f.pinReadFailed = r.FormValue("action") == "pin-file"
 				f.mu.Unlock()
 			case "github-fail", "github-recover":
 				f.mu.Lock()
@@ -446,7 +392,7 @@ func TestBrowserFixture(t *testing.T) {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if _, err := fmt.Fprintf(w, `<!doctype html><title>Fixture controls</title><h1>Fixture observations, step %d</h1><p>Fake comments sent: %d. No external services are called.</p><p>Steps: 0 open PR; 1 merged with newer tag; 2 images present; 3 pinning merged and actual pins updated; 4 ACS PR merged and later component PR.</p><a href="/">Open assistant</a><form method="post"><button name="action" value="advance">Advance fixture observations</button><button name="action" value="github-fail">Simulate GitHub failure</button><button name="action" value="github-recover">Restore GitHub</button><button name="action" value="pin-auth">Simulate pin PR authentication failure</button><button name="action" value="pin-file">Simulate missing pin version file</button><button name="action" value="pin-recover">Restore pin PR</button><button name="action" value="finish">Finish browser validation</button></form>`, f.step, f.writes); err != nil {
+		if _, err := fmt.Fprintf(w, `<!doctype html><title>Fixture controls</title><h1>Fixture observations, step %d</h1><p>Fake comments sent: %d. Fake pinning PRs created: %d. No external services are called.</p><p>Steps: 0 open PR; 1 merged with newer tag; 2 images present; 3 ACS branch version files updated; 4 ACS PR merged and later component PR.</p><a href="/">Open assistant</a><form method="post"><button name="action" value="advance">Advance fixture observations</button><button name="action" value="github-fail">Simulate GitHub failure</button><button name="action" value="github-recover">Restore GitHub</button><button name="action" value="pin-file">Simulate missing pin version file</button><button name="action" value="pin-recover">Restore branch pin files</button><button name="action" value="finish">Finish browser validation</button></form>`, f.step, f.writes, f.pinningPRs); err != nil {
 			t.Errorf("write browser fixture controls: %v", err)
 		}
 	})
@@ -472,4 +418,53 @@ func TestBrowserFixture(t *testing.T) {
 	cancel()
 	_ = server.Close()
 	<-monitorDone
+}
+
+func (f *browserFixture) acsHead() string {
+	switch {
+	case f.step >= 4:
+		return "acs-next"
+	case f.step >= 3:
+		return "acs-pinned"
+	case f.vulnerabilityReview && f.step > 0:
+		return "acs-rc1"
+	default:
+		return "acs-tag"
+	}
+}
+
+func (f *browserFixture) pins(head, version string) release.Pins {
+	versions := map[string]string{"fact": "0.4.6", "collector": "3.26.4", "scanner": "2.39.1"}
+	if f.step >= 3 {
+		versions["fact"], versions["collector"] = "0.4.8", "3.26.5"
+	}
+	paths := release.PinPaths(version)
+	pins := release.Pins{Head: head, Versions: versions, Paths: paths, Contents: make(map[string]string), Evidence: observation()}
+	for name := range paths {
+		pins.Contents[name] = versions[name] + "\n"
+	}
+	if f.pinReadFailed {
+		delete(pins.Versions, "fact")
+		delete(pins.Contents, "fact")
+		pins.Failures = map[string]string{"fact": "Not found (HTTP 404)."}
+		pins.Evidence.Error = "FACT_VERSION: Not found (HTTP 404)."
+		pins.Evidence.Known = false
+	}
+	return pins
+}
+
+func (f *browserFixture) ReadBranchPins(_ context.Context, branch, version string) (release.Pins, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failGitHub || f.branches["stackrox/stackrox"] != branch {
+		return release.Pins{}, fmt.Errorf("fixture branch unavailable")
+	}
+	return f.pins(f.acsHead(), version), nil
+}
+
+func (f *browserFixture) OpenPinningPR(_ context.Context, _ release.PinningRequest) (int, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pinningPRs++
+	return 303, nil
 }

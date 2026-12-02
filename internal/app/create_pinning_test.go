@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,12 +17,12 @@ import (
 
 type createPinningFixture struct {
 	*fixture
-	live   release.PinDiscovery
+	live   release.Pins
 	writes []release.PinningRequest
 	err    error
 }
 
-func (f *createPinningFixture) ReadPinningDiffs(context.Context, release.PinningRequest, map[int]release.PinFileMatch) (release.PinDiscovery, error) {
+func (f *createPinningFixture) ReadBranchPins(context.Context, string, string) (release.Pins, error) {
 	return f.live, nil
 }
 
@@ -35,23 +36,25 @@ func (f *createPinningFixture) OpenPinningPR(_ context.Context, req release.Pinn
 
 func TestCreatePinningPR(t *testing.T) {
 	for name, tc := range map[string]struct {
-		readOnly, scanner, noChange, pending, stale, duplicateAtClick bool
-		wantBlock                                                     string
-		writerFails                                                   bool
+		readOnly, scanner, noChange, stalePreview, stalePins, movedHead, changedFile, staleTag bool
+		wantBlock                                                                              string
+		writerFails                                                                            bool
 	}{
-		"opens a 5.0 PR and restores the receipt":   {},
-		"opens a 4.11 PR with a scanner change":     {scanner: true},
-		"blocks writes in read-only mode":           {readOnly: true, wantBlock: "--enable-writes"},
-		"blocks PRs without changes":                {noChange: true, wantBlock: "already match"},
-		"blocks unverified images":                  {pending: true, wantBlock: "Waiting for Fact"},
-		"rejects a stale preview":                   {stale: true, wantBlock: "proposed pins changed"},
-		"rejects a duplicate found during dispatch": {duplicateAtClick: true, wantBlock: "already proposes"},
-		"logs GitHub request ID at error level":     {writerFails: true},
+		"opens a 5.0 PR before component images exist": {},
+		"opens a 4.11 PR with a scanner change":        {scanner: true},
+		"blocks writes in read-only mode":              {readOnly: true, wantBlock: "--enable-writes"},
+		"blocks PRs without changes":                   {noChange: true, wantBlock: "already match"},
+		"blocks an unverified tag":                     {staleTag: true, wantBlock: "verified Fact tag"},
+		"rejects a stale preview":                      {stalePreview: true, wantBlock: "proposed pins changed"},
+		"blocks stale branch pins":                     {stalePins: true, wantBlock: "pins could not be verified"},
+		"rejects a moved release head at dispatch":     {movedHead: true, wantBlock: "branch pins changed"},
+		"rejects changed file contents at dispatch":    {changedFile: true, wantBlock: "reviewed contents of FACT_VERSION changed"},
+		"logs GitHub request ID at error level":        {writerFails: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			cfg := configuration()
 			_, fixture := newFixture()
-			f := &createPinningFixture{fixture: fixture, live: release.PinDiscovery{Evidence: observed()}}
+			f := &createPinningFixture{fixture: fixture}
 			const requestID = "GitHub request ID A012:BC34"
 			var logOutput strings.Builder
 			if tc.writerFails {
@@ -71,7 +74,7 @@ func TestCreatePinningPR(t *testing.T) {
 				return state
 			}
 			state := open()
-			if err := state.SetInitialRelease(cfg, false); err != nil {
+			if err := state.SetInitialRelease(cfg); err != nil {
 				t.Fatal(err)
 			}
 			makeSession := func(state *ReleaseState) *Session {
@@ -91,7 +94,6 @@ func TestCreatePinningPR(t *testing.T) {
 			acs := f.repos["acs"]
 			acs.Source = cfg.ACS()
 			acs.Pins.Contents = map[string]string{"fact": "0.3.76\n", "collector": "3.25.7\n"}
-			acs.PinDiscovery.Evidence = observed()
 			s.choices.Tags = map[string]string{"fact": "0.3.77", "collector": "3.25.7"}
 			if tc.noChange {
 				s.choices.Tags["fact"] = "0.3.76"
@@ -100,31 +102,33 @@ func TestCreatePinningPR(t *testing.T) {
 				s.choices.Tags["scanner"] = "2.40.2"
 				acs.Pins.Contents["scanner"], acs.Pins.Versions["scanner"] = "2.40.1\n", "2.40.1"
 			}
+			f.live = acs.Pins
+			f.live.Contents = maps.Clone(acs.Pins.Contents)
+			if tc.movedHead {
+				f.live.Head = "moved"
+			}
+			if tc.changedFile {
+				f.live.Contents["fact"] = "0.3.75\n"
+			}
+			if tc.stalePins {
+				acs.Pins.Evidence.Historical = true
+			}
 			s.repos["acs"] = acs
-			s.inventory = release.Inventory{ReleaseVersion: cfg.Version, Versions: s.choices.Tags, Evidence: observed()}
-			for component := range s.choices.Tags {
-				for _, family := range []string{"ci", "konflux"} {
-					if tc.pending && component == "fact" && family == "konflux" {
-						continue
-					}
-					s.inventory.Images = append(s.inventory.Images, release.Image{
-						Component: component, Family: family, Reference: "quay.io/fixture/image:tag", Present: release.Yes, Evidence: observed(),
-					})
-				}
+			for _, source := range cfg.Components {
+				evidence := observed()
+				evidence.Historical = tc.staleTag && source.Name == "fact"
+				s.repos[source.Name] = release.Repository{Source: source, Head: "component-head", Evidence: observed(),
+					Tags: []release.Tag{{Name: s.choices.Tags[source.Name], SHA: "component-tag", Belongs: release.Yes, Evidence: evidence}}}
 			}
 			p := s.Snapshot().PinningPreview
-			if tc.readOnly || tc.noChange || tc.pending {
+			if tc.readOnly || tc.noChange || tc.stalePins || tc.staleTag {
 				if !strings.Contains(strings.Join(p.Reasons, " "), tc.wantBlock) {
 					t.Fatalf("blockers = %v", p.Reasons)
 				}
-			} else if len(p.Reasons) > 0 || p.Duplicate != 0 {
+			} else if len(p.Reasons) > 0 {
 				t.Fatalf("unexpected blockers: %+v", p)
 			}
-			if tc.duplicateAtClick {
-				f.live.Evidence = observed()
-				f.live.Files = map[int]release.PinFileMatch{9: {Diff: release.PinSignature(p.Request.Changes)}}
-			}
-			if tc.stale {
+			if tc.stalePreview {
 				p.ID = "earlier-preview"
 			}
 			err := s.Apply(t.Context(), Action{Kind: "create-pinning-pr", ID: p.ID, Generation: s.generation, ProfileID: s.activeProfile})
@@ -132,12 +136,14 @@ func TestCreatePinningPR(t *testing.T) {
 				if err == nil || len(f.writes) != 0 {
 					t.Fatalf("err=%v writes=%v", err, f.writes)
 				}
-				if tc.duplicateAtClick && s.Snapshot().PinningPreview.Duplicate != 9 {
-					t.Fatal("fresh duplicate missing from the page")
+				if tc.movedHead || tc.changedFile || tc.stalePreview {
+					if !strings.Contains(err.Error(), tc.wantBlock) {
+						t.Fatalf("err=%v, want %q", err, tc.wantBlock)
+					}
 				}
 				if tc.readOnly {
 					ctx := s.dispatcher.WithScope(t.Context())
-					if _, _, err := s.dispatcher.CreatePinningPR(ctx, p.Request, nil, func() bool { return true }); err == nil || len(f.writes) != 0 {
+					if _, err := s.dispatcher.CreatePinningPR(ctx, p.Request, func() bool { return true }); err == nil || len(f.writes) != 0 {
 						t.Fatal("read-only dispatch admitted the writer")
 					}
 				}
@@ -164,16 +170,19 @@ func TestCreatePinningPR(t *testing.T) {
 			if !slices.Equal(f.writes[0].Changes, want) {
 				t.Fatalf("wrong files: %+v", f.writes[0].Changes)
 			}
-			if _, _, err := s.dispatcher.CreatePinningPR(t.Context(), p.Request, nil, func() bool { return true }); err == nil || len(f.writes) != 1 {
+			if _, err := s.dispatcher.CreatePinningPR(t.Context(), p.Request, func() bool { return true }); err == nil || len(f.writes) != 1 {
 				t.Fatal("unscoped dispatch admitted the writer")
+			}
+			if receipt := s.Snapshot().CreatedPinningPR; receipt.Number != 42 || receipt.URL != "https://github.com/stackrox/stackrox/pull/42" ||
+				len(s.Snapshot().Choices.PRs) != 0 {
+				t.Fatalf("creation failed to acknowledge PR without including it: %+v", receipt)
 			}
 			s.flushDashboards()
 			if !bytes.Equal(choices, readChoices()) {
 				t.Fatal("creation changed state.json")
 			}
 			restored := makeSession(open()).Snapshot()
-			if restored.CreatedPinningPR.Number != 42 || restored.CreatedPinningPR.Branch != cfg.Branch ||
-				!slices.Equal(restored.CreatedPinningPR.Changes, want) || restored.Config.PinningPR != 0 || len(restored.PinningPreview.Reasons) == 0 {
+			if restored.CreatedPinningPR.Number != 0 || len(restored.PinningPreview.Reasons) == 0 {
 				t.Fatalf("restored receipt or authorization was wrong: %+v", restored.CreatedPinningPR)
 			}
 		})

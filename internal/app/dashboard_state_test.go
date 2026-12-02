@@ -24,7 +24,7 @@ func TestDashboardRestartsInactiveThenRefreshesIndependently(t *testing.T) {
 	other := configuration()
 	other.Version, other.Branch = "5.1.1", "release-5.1"
 	for _, configured := range []release.Config{other, config} {
-		if err := state.SetInitialRelease(configured, false); err != nil {
+		if err := state.SetInitialRelease(configured); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -181,7 +181,7 @@ func TestDashboardIgnoresUnreadableSidecar(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := state.SetInitialRelease(configuration(), false); err != nil {
+	if err := state.SetInitialRelease(configuration()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(filepath.Dir(path), "state.observations.json"), []byte("{"), 0600); err != nil {
@@ -201,7 +201,7 @@ func TestSavedRCResultsSurviveFailedComparisonAndYieldToVerifiedAbsence(t *testi
 		t.Fatal(err)
 	}
 	config := configuration()
-	if err := state.SetInitialRelease(config, false); err != nil {
+	if err := state.SetInitialRelease(config); err != nil {
 		t.Fatal(err)
 	}
 	_, f := newFixture()
@@ -270,7 +270,7 @@ func TestDashboardWriterBatchesUpdatesAndFlushesOnShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := configuration()
-	if err := state.SetInitialRelease(config, false); err != nil {
+	if err := state.SetInitialRelease(config); err != nil {
 		t.Fatal(err)
 	}
 	assertSavedHead := func(t *testing.T, want string) {
@@ -330,7 +330,7 @@ func TestDashboardMigratesLegacyFilenameAndPrefersCanonicalFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := configuration()
-	if err := state.SetInitialRelease(config, false); err != nil {
+	if err := state.SetInitialRelease(config); err != nil {
 		t.Fatal(err)
 	}
 	id := state.file.ActiveProfile
@@ -390,7 +390,7 @@ func TestManualTagObservationsRestoreWithoutDiscovery(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(state.file.Profiles) == 0 {
-			if err := state.SetInitialRelease(config, false); err != nil {
+			if err := state.SetInitialRelease(config); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -437,7 +437,7 @@ func TestSelectObservedTagAfterRestartWithoutFetchingNames(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(state.file.Profiles) == 0 {
-			if err := state.SetInitialRelease(config, false); err != nil {
+			if err := state.SetInitialRelease(config); err != nil {
 				t.Fatal(err)
 			}
 			if err := state.saveComponentTag(config.Version, source, previous.Name, previous.SHA); err != nil {

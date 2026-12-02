@@ -10,13 +10,10 @@ import (
 
 func (s *Session) componentPinnedVersion(source release.Source) string {
 	acs := s.repos["acs"]
-	pr := acs.PinningPR
-	if s.tagInitialized[source.Name] || s.choices.Tags[source.Name] != "" ||
-		s.config.PinningPR <= 0 || pr == nil || pr.Target != s.config.PinningTarget() ||
-		pr.Base != s.config.Branch || !pr.Merged || pr.MergeSHA == "" || !pr.Evidence.Fresh() || !acs.PinningPins.Evidence.Fresh() {
+	if s.tagInitialized[source.Name] || s.choices.Tags[source.Name] != "" || !acs.HasCurrentPins() {
 		return ""
 	}
-	version := strings.TrimSpace(acs.PinningPins.Versions[source.Name])
+	version := acs.Pins.Versions[source.Name]
 	major, minor, _, valid := release.Version(version)
 	if !valid || fmt.Sprintf("%d.%d", major, minor) != source.Stream {
 		return ""
@@ -33,7 +30,7 @@ func (s *Session) initializePinnedTags() bool {
 			continue
 		}
 		repo, found := s.repos[source.Name]
-		if !found || repo.Source != source {
+		if !found || repo.Source != source || repo.Head == "" {
 			continue
 		}
 		normalized := strings.TrimPrefix(version, "v")
@@ -57,7 +54,7 @@ func (s *Session) initializePinnedTags() bool {
 		s.polls[pollID{source.Name, pollTags}] = pollRecord{identity: selected.Name, finished: selected.Evidence.At}
 		s.dispatcher.ObserveIdentity(dispatch.Identity{Target: target, SHA: selected.SHA, Open: true, Evidence: selected.Evidence})
 		s.dispatcher.Ignore(target, false)
-		s.record(target, selected.SHA, "tag-from-pinning-pr", "", fmt.Sprintf("Selected from merged ACS pinning PR #%d.", s.config.PinningPR), "system", fmt.Sprintf("Selected release tag %s from merged ACS pinning pull request #%d.", consoleRevision(target, selected.SHA), s.config.PinningPR))
+		s.record(target, selected.SHA, "tag-from-branch-pin", "", "Selected from the ACS release branch pins.", "system", fmt.Sprintf("Selected release tag %s from ACS branch %s.", consoleRevision(target, selected.SHA), s.config.Branch))
 		changed = true
 	}
 	if changed {

@@ -30,7 +30,6 @@ type (
 		ActiveProfile          string                                  `json:"active_profile,omitempty"`
 		Releases               map[string]map[string]release.Choice    `json:"releases"`
 		ComponentTags          map[string]map[string]savedComponentTag `json:"component_tags,omitempty"`
-		PinningPRs             map[string]savedPinningChoice           `json:"pinning_prs,omitempty"`
 		ImageObservations      map[string]savedImageObservation        `json:"image_observations,omitempty"`
 		StartupSourceReadLimit int                                     `json:"startup_source_read_limit,omitempty"`
 	}

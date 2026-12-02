@@ -145,7 +145,7 @@ func TestVulnerabilityReportsRestoreAndRefreshAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := state.SetInitialRelease(configuration(), false); err != nil {
+	if err := state.SetInitialRelease(configuration()); err != nil {
 		t.Fatal(err)
 	}
 	makeReader := func(artifactID int64) vulnerabilityPollFixture {

@@ -14,17 +14,15 @@ func componentPRSection(component string) string {
 
 type (
 	prListModel struct {
-		PinDiscoveryStatus                       string
 		Repos                                    []repoModel
 		Rows                                     map[release.Target]prListRow
 		AwaitingMerge, Closed, Undecided, Merged int
 		Open, Selectable, Ignored                int
 	}
 	prListRow struct {
-		PinRole, PinReason string
-		Checks             prCheckSummary
-		MergeStatus        release.Truth
-		Attention          bool
+		Checks      prCheckSummary
+		MergeStatus release.Truth
+		Attention   bool
 	}
 	prCheckSummary struct {
 		URL, Problem                                     string
@@ -48,39 +46,18 @@ func (p pageModel) PRList() prListModel {
 		slices.SortStableFunc(triage.Repos[i].PRs, func(a, b prModel) int {
 			return cmp.Compare(a.PR.Target.PR, b.PR.Target.PR)
 		})
-		discovery := repo.Repository.PinDiscovery
-		detecting := repo.Repository.Source.Name == "acs" && p.Snapshot.Config.PinningPR == 0
-		candidates := discovery.Candidates()
-		if detecting {
-			switch {
-			case !discovery.Evidence.Fresh():
-				triage.PinDiscoveryStatus = "Pinning PR discovery incomplete. " + discovery.Evidence.Error
-			case candidates == 0:
-				triage.PinDiscoveryStatus = "No open PR changes a component pin file."
-			case candidates > 1:
-				triage.PinDiscoveryStatus = "Several PRs change component pin files. Choose the PR to monitor."
-			}
-		}
 		for _, row := range repo.PRs {
 			if row.PR.State == "open" && row.PR.Evidence.Fresh() {
 				triage.Open++
 			}
 			view := prListRow{}
-			if row.PR.Target == p.Snapshot.Config.PinningTarget() {
-				view.PinRole = "Confirmed pinning PR"
-			} else if match := discovery.Files[row.PR.Target.PR]; detecting && match.Reason != "" && match.Head == row.PR.SHA && row.PR.Evidence.Fresh() && row.PR.State == "open" {
-				view.PinRole, view.PinReason = "Pinning PR candidate", match.Reason
-				if discovery.Evidence.Fresh() && candidates == 1 {
-					view.PinRole = "Suggested pinning PR"
-				}
-			}
 			triage.Rows[row.PR.Target] = view
 			if row.Choice == release.Ignored {
 				triage.Ignored++
 				continue
 			}
 			view.MergeStatus = prMergeStatus(row.PR)
-			if row.PR.Target.Repo == repo.Repository.Source.Repo && row.PR.Target != p.Snapshot.Config.PinningTarget() &&
+			if row.PR.Target.Repo == repo.Repository.Source.Repo &&
 				row.PR.Selectable(row.Choice) {
 				triage.Selectable++
 			}

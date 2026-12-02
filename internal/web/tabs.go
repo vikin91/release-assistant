@@ -110,7 +110,7 @@ func tabStep(tab string) string {
 func tabHelp(tab string) string {
 	switch tab {
 	case "acs-prs":
-		return "Pinning details compares the selected component versions with the ACS release branch and the pinning PR. Including an ACS PR tracks its required checks and merge."
+		return "Pinning details compares the selected component versions with the version files on the ACS release branch. Including an ACS PR tracks its required checks and merge."
 	default:
 		return ""
 	}

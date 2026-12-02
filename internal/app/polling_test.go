@@ -204,6 +204,9 @@ func pollCount(f *fixture, source string, scope DiscoveryScope) int {
 func TestComponentRefreshIntervals(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := newFixture()
+		acs := f.repos["acs"]
+		acs.Pins = release.Pins{}
+		f.repos["acs"] = acs
 		apply(t, s, Action{Kind: "configure", Config: configuration()})
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()

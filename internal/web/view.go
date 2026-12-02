@@ -40,17 +40,6 @@ type (
 		RC                                         rcModel
 		ACS                                        *release.Repository
 		acsPRTitles                                map[release.Target]string
-		PinPRState                                 string
-		PinningPR                                  *prModel
-		PinningCanGrant                            bool
-		PinningHealth                              release.Truth
-		PinningReportedPassed                      bool
-		PinningFailures                            []release.Check
-		PinningRetests                             []release.Proposal
-		PinningPending                             int
-		PinningImages                              []pinningImageModel
-		PinningImageSummary                        string
-		PinningBuildProblems                       []string
 		History                                    []historyModel
 		ConfigForm                                 url.Values
 		SavedConfigForm                            string
@@ -114,15 +103,8 @@ type (
 		Konflux *imageModel
 		Public  *imageModel
 	}
-	pinningImageModel struct {
-		Job, URL string
-		Image    release.Image
-		Status   release.Truth
-		Reason   string
-	}
 	planModel struct {
-		Plan    release.Plan
-		Pinning bool
+		Plan release.Plan
 	}
 	authorityModel struct{ View dispatch.View }
 	historyModel   struct{ Cycle app.Cycle }
@@ -139,23 +121,12 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 		CSRF: csrf, Error: errText, Snapshot: snapshot, Tab: "component-prs", SettingsGeneration: snapshot.Generation,
 		ConfiguredSources: make(map[string]release.Source),
 		ConfigForm: url.Values{
-			"version": {snapshot.Config.Version}, "branch": {snapshot.Config.Branch}, "pinning_pr": {""},
+			"version": {snapshot.Config.Version}, "branch": {snapshot.Config.Branch},
 		},
 	}
 	model.Configured = snapshot.Config.Validate() == nil
 	major, _, _, ok := release.Version(snapshot.Config.Version)
 	model.ACS4 = ok && major == 4
-	if snapshot.Config.DetectPinningPR {
-		model.ConfigForm.Set("detect_pinning_pr", "true")
-		if n := snapshot.Config.ManualPinningPR; n > 0 {
-			model.ConfigForm.Set("pinning_pr", strconv.Itoa(n))
-		}
-	}
-	if snapshot.Config.PinningPR != 0 {
-		model.ConfigForm.Set("pinning_pr", strconv.Itoa(snapshot.Config.PinningPR))
-	} else if snapshot.PendingPinningPR > 0 {
-		model.ConfigForm.Set("pinning_pr", strconv.Itoa(snapshot.PendingPinningPR))
-	}
 	for _, source := range snapshot.Config.Components {
 		model.ConfiguredSources[source.Name] = source
 		model.ConfigForm.Set(source.Name+"_repo", source.Repo)
@@ -185,13 +156,6 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 	if model.Configured && rc.Target.Valid() && snapshot.RCImageWaitReason() == "" {
 		retryTargets[rc.Target] = true
 	}
-	pinTarget := snapshot.Config.PinningTarget()
-	if pinTarget.PR == 0 && snapshot.PendingPinningPR > 0 {
-		pinTarget = release.Target{Repo: snapshot.Config.ACS().Repo, PR: snapshot.PendingPinningPR}
-	}
-	if pinTarget.PR > 0 && snapshot.Choices.PRs[pinTarget] != release.Ignored {
-		retryTargets[pinTarget] = true
-	}
 	for _, source := range snapshot.Config.Components {
 		tag := snapshot.Choices.Tags[source.Name]
 		if tag == "" {
@@ -214,15 +178,6 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 			for _, pr := range repo.PRs {
 				model.acsPRTitles[pr.Target] = pr.Title
 			}
-			if pr := repo.PinningPR; pr != nil && pr.Title != "" {
-				model.acsPRTitles[pr.Target] = pr.Title
-			}
-			if repo.PinningPR != nil && repo.PinningPR.Target == pinTarget {
-				model.PinningPR = &prModel{PR: *repo.PinningPR, Choice: snapshot.Choices.PRs[pinTarget]}
-				if repo.PinningPR.State != "open" || repo.PinningPR.Merged || repo.PinningPR.Base != snapshot.Config.Branch {
-					inactivePRs[pinTarget] = true
-				}
-			}
 		}
 		for _, pr := range repo.PRs {
 			closed := pr.State == "closed" || pr.State == "merged"
@@ -240,26 +195,6 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 		if retryTargets[v.Target] {
 			model.Authority = append(model.Authority, authorityModel{View: v})
 		}
-	}
-	if model.PinningPR != nil {
-		p := model.PinningPR.PR
-		model.PinningHealth = p.ChecksStatus()
-		model.PinningReportedPassed = p.Evidence.Fresh() && p.CheckResultsEvidence.Fresh() && len(p.Checks) > 0 && !slices.ContainsFunc(p.Checks, func(check release.Check) bool { return check.Result() != release.Yes })
-		for _, check := range p.Checks {
-			if check.Required == release.No {
-				continue
-			}
-			switch check.Result() {
-			case release.No:
-				model.PinningFailures = append(model.PinningFailures, check)
-			case "":
-				model.PinningPending++
-			}
-		}
-		if authority, exists := authorities[pinTarget]; exists {
-			model.PinningPR.Authority = &authority
-		}
-		model.PinningCanGrant = snapshot.WritesEnabled && p.Evidence.Fresh() && p.SHA != "" && p.State == "open" && !p.Merged && !p.OptOut && p.Base == snapshot.Config.Branch && model.PinningPR.Choice != release.Ignored
 	}
 	for _, repo := range displayRepositories(snapshot) {
 		r := repoModel{Repository: repo, CurrentTag: snapshot.Choices.Tags[repo.Source.Name]}
@@ -282,8 +217,7 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 			}
 			showIgnored := choice == release.Ignored && (repo.Source.Name != "acs" ||
 				pr.State == "closed" && !pr.Merged || pr.State == "open" && pr.Base == repo.Source.Branch)
-			showPin := pr.Target == pinTarget && pr.Base == repo.Source.Branch && !mergedIncluded
-			if !pr.Selectable(choice) && !showIgnored && !showPin {
+			if !pr.Selectable(choice) && !showIgnored {
 				continue
 			}
 			label := string(choice)
@@ -372,24 +306,6 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 			}
 		}
 	}
-	model.PinPRState = "Pending"
-	if len(snapshot.Assessment.Pins.PRProblems) > 0 {
-		model.PinPRState = "Read failed"
-	}
-	if model.ACS != nil && model.ACS.PinningPR != nil && model.ACS.PinningPR.Target.PR == snapshot.Assessment.Pins.PRNumber && model.ACS.PinningPR.Evidence.Fresh() {
-		pr := model.ACS.PinningPR
-		switch {
-		case pr.Merged:
-			model.PinPRState = "Merged"
-		case pr.State == "open":
-			model.PinPRState = "Open"
-		case pr.State == "closed":
-			model.PinPRState = "Closed"
-		}
-	}
-	if snapshot.Assessment.Pins.PROpen && snapshot.Assessment.Pins.PRStatus == release.No {
-		model.PinPRState = "Needs update"
-	}
 	var rcImages []imageModel
 	for _, check := range snapshot.Assessment.Images {
 		row := newImageModel(check)
@@ -403,57 +319,13 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 		model.ReleaseImages = rcImageFields(snapshot, rcImages)
 	}
 	for _, plan := range snapshot.Plans {
-		if plan.Target == pinTarget && model.PinningPR != nil {
-			if plan.Evidence.Error != "" {
-				model.PinningBuildProblems = append([]string{plan.Evidence.Error}, plan.Warnings...)
-			}
-			pr := model.PinningPR.PR
-			if pr.Evidence.Fresh() && plan.SHA != "" && plan.SHA == pr.SHA {
-				for _, proposal := range plan.Proposals {
-					if proposal.RunID != "" {
-						model.PinningRetests = append(model.PinningRetests, proposal)
-					}
-				}
-			}
-			for _, run := range plan.Runs {
-				if run.Image.Reference == "" && run.Image.Evidence.Error == "" {
-					continue
-				}
-				row := pinningImageModel{Job: run.Job, URL: run.URL, Image: run.Image, Reason: run.Image.Evidence.Error}
-				current := pr.Evidence.Fresh() && pr.State == "open" && !pr.Merged && pr.Base == snapshot.Config.Branch && pr.SHA == plan.SHA
-				if current && run.Image.Evidence.Fresh() {
-					row.Status = run.Image.Present
-				} else if !current {
-					row.Reason = pinningImageProblem(pr, plan, snapshot.Config.Branch)
-				}
-				model.PinningImages = append(model.PinningImages, row)
-			}
-		}
 		if model.Configured && rc.Target.Valid() && plan.Target == rc.Target && rc.SHA != "" && plan.SHA == rc.SHA &&
 			!rc.Evidence.Fresh() {
 			plan.Proposals = nil
 		} else if !retryTargets[plan.Target] || inactivePRs[plan.Target] {
 			continue
 		}
-		model.Plans = append(model.Plans, planModel{Plan: plan, Pinning: plan.Target == pinTarget})
-	}
-	if len(model.PinningImages) > 0 {
-		available, missing, unknown := 0, 0, 0
-		for _, image := range model.PinningImages {
-			switch image.Status {
-			case release.Yes:
-				available++
-			case release.No:
-				missing++
-			default:
-				unknown++
-			}
-		}
-		if available == len(model.PinningImages) {
-			model.PinningImageSummary = fmt.Sprintf("All %d reported Konflux image outputs are available.", available)
-		} else {
-			model.PinningImageSummary = fmt.Sprintf("Reported Konflux image outputs: %d available, %d not found, %d unable to check.", available, missing, unknown)
-		}
+		model.Plans = append(model.Plans, planModel{Plan: plan})
 	}
 	for _, cycle := range snapshot.History {
 		model.History = append(model.History, historyModel{Cycle: cycle})
@@ -644,26 +516,6 @@ func pinDiffers(pins release.Pins, source release.Source, selected string) bool 
 	return valid && source.Stream == fmt.Sprintf("%d.%d", major, minor) &&
 		pins.Evidence.Fresh() && pins.Failures[source.Name] == "" && actual != "" &&
 		strings.TrimPrefix(actual, "v") != strings.TrimPrefix(selected, "v")
-}
-
-func pinningImageProblem(pr release.PR, plan release.Plan, branch string) string {
-	switch {
-	case pr.Evidence.Error != "":
-		return "Unable to get the current pinning PR commit: " + pr.Evidence.Error
-	case !pr.Evidence.Fresh():
-		return "Pending: reading the current pinning PR commit."
-	case pr.State != "open" || pr.Merged:
-		return "Pinning PR is " + pr.State + "."
-	case pr.Base != branch:
-		return "PR targets " + pr.Base + "; expected " + branch + "."
-	case plan.SHA == "":
-		if plan.Evidence.Error != "" {
-			return "Unable to get build results: " + plan.Evidence.Error
-		}
-		return "Pending build results."
-	default:
-		return "Build belongs to commit " + plan.SHA + "; current PR commit is " + pr.SHA + "."
-	}
 }
 
 // displayRepositories keeps configured branches visible before their first observation.

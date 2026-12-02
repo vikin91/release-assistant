@@ -29,10 +29,6 @@ func (s *releaseWork) manualRetryHeads(repo release.Repository, requireFresh boo
 	for _, pr := range repo.PRs {
 		includePR(pr)
 	}
-	if pr := repo.PinningPR; pr != nil && pr.Target == s.config.PinningTarget() {
-		delete(heads, pr.Target)
-		includePR(*pr)
-	}
 	if target, sha := s.tagCheckTarget(repo); sha != "" {
 		heads[target] = sha
 	}

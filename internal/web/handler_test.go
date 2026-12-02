@@ -189,7 +189,7 @@ func TestPOSTForwardsInclusionGrantAndGenerationSeparately(t *testing.T) {
 func TestConfigureForACS5OmitsScannerAndForwardsFields(t *testing.T) {
 	appFake := &fakeApplication{}
 	b := newBrowser(t, appFake)
-	form := url.Values{"kind": {"configure"}, "version": {"5.0.1"}, "branch": {"release-5.0"}, "fact_repo": {"acme/fact"}, "fact_branch": {"release-3.25"}, "fact_stream": {"3.25"}, "collector_repo": {"acme/collector"}, "collector_branch": {"release-3.25"}, "collector_stream": {"3.25"}, "scanner_repo": {"acme/scanner"}, "scanner_branch": {"release-4.8"}, "scanner_stream": {"4.8"}, "pinning_pr": {"41"}}
+	form := url.Values{"kind": {"configure"}, "version": {"5.0.1"}, "branch": {"release-5.0"}, "fact_repo": {"acme/fact"}, "fact_branch": {"release-3.25"}, "fact_stream": {"3.25"}, "collector_repo": {"acme/collector"}, "collector_branch": {"release-3.25"}, "collector_stream": {"3.25"}, "scanner_repo": {"acme/scanner"}, "scanner_branch": {"release-4.8"}, "scanner_stream": {"4.8"}}
 	w := b.post(form)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("configure status=%d body=%s", w.Code, w.Body.String())
@@ -210,7 +210,7 @@ func TestConfigureForACS5OmitsScannerAndForwardsFields(t *testing.T) {
 		t.Fatalf("actions=%+v", appFake.actions)
 	}
 	config := appFake.actions[0].Config
-	if len(config.Components) != 2 || config.Components[0].Name != "fact" || config.Components[1].Name != "collector" || config.PinningPR != 41 {
+	if len(config.Components) != 2 || config.Components[0].Name != "fact" || config.Components[1].Name != "collector" {
 		t.Fatalf("config=%+v", config)
 	}
 	if err := config.Validate(); err != nil {
@@ -309,12 +309,9 @@ func TestPageEscapesExternalTextAndShowsUnknownEvidenceAndExactOffer(t *testing.
 		Interactive:  true,
 		Choices:      release.Choices{PRs: map[release.Target]release.Choice{target: release.Included}},
 		Repositories: []release.Repository{{Source: source, PRs: []release.PR{{Target: target, SHA: "head-sha", Title: `<script>alert("x")</script>`, URL: "javascript:alert(1)", State: "open", Base: source.Branch, Evidence: release.Evidence{At: time.Now(), Error: "head observation partial"}}}}},
-		Assessment: release.Assessment{
-			PinningRecommendation: "Create an ACS pinning PR against release-5.0 to set COLLECTOR_VERSION to 3.25.7.",
-		},
-		Plans:       []release.Plan{{Target: target, SHA: "head-sha", Evidence: release.Evidence{Known: false, Error: "partial plan"}, Proposals: []release.Proposal{proposal}}},
-		RetestQueue: []app.RetestItem{{ID: 1, Target: target, Kind: "konflux", Payload: proposal.Payload}},
-		Authority:   []dispatch.View{{Target: target, SHA: "head-sha", Granted: true, Warnings: []string{"slow retry threshold reached"}, Offers: []dispatch.Offer{{ID: "offer-1", Proposal: proposal, Allowed: true, CanApprove: true, Queueable: true}}}},
+		Plans:        []release.Plan{{Target: target, SHA: "head-sha", Evidence: release.Evidence{Known: false, Error: "partial plan"}, Proposals: []release.Proposal{proposal}}},
+		RetestQueue:  []app.RetestItem{{ID: 1, Target: target, Kind: "konflux", Payload: proposal.Payload}},
+		Authority:    []dispatch.View{{Target: target, SHA: "head-sha", Granted: true, Warnings: []string{"slow retry threshold reached"}, Offers: []dispatch.Offer{{ID: "offer-1", Proposal: proposal, Allowed: true, CanApprove: true, Queueable: true}}}},
 	}}
 	b := newBrowser(t, appFake)
 	body := httptest.NewRecorder()
@@ -325,13 +322,10 @@ func TestPageEscapesExternalTextAndShowsUnknownEvidenceAndExactOffer(t *testing.
 	if strings.Contains(text, `<script>alert("x")</script>`) {
 		t.Fatal("external PR title was rendered as markup")
 	}
-	for _, needle := range []string{"&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;", "Unable to verify PR #7.", "/konflux-retest unit", "Open Retest Queue", "<p>Create an ACS pinning PR against release-5.0 to set COLLECTOR_VERSION to 3.25.7.</p>"} {
+	for _, needle := range []string{"&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt;", "Unable to verify PR #7.", "/konflux-retest unit", "Open Retest Queue"} {
 		if !strings.Contains(text, needle) {
 			t.Errorf("rendered page missing %q", needle)
 		}
-	}
-	if strings.Contains(text, "Pinning commands") || strings.Contains(text, "Copy commands") {
-		t.Fatal("pinning guidance included a command block")
 	}
 	if strings.Contains(text, `href="javascript:alert(1)"`) {
 		t.Fatal("unsafe external URL was emitted")
@@ -638,14 +632,13 @@ func TestParallelPortsUseDistinctCSRFCookies(t *testing.T) {
 
 func TestConfigurationErrorsPreserveSubmittedInputs(t *testing.T) {
 	for name, tc := range map[string]struct {
-		version, pinning, branch string
-		applyError               error
-		status, actions          int
+		version, branch string
+		applyError      error
+		status, actions int
 	}{
-		"invalid PR URL on initial setup":                          {"4.10.2", "https://github.com/stackrox/stackrox/pull/12345?x=1&y=2", "release-4.10", nil, http.StatusBadRequest, 0},
-		"invalid version before other fields parse":                {"not-a-version", "12345", "release-4.10", nil, http.StatusBadRequest, 0},
-		"application validation while editing saved configuration": {"4.10.2", "12345", "", errors.New("an explicit ACS branch is required"), http.StatusConflict, 1},
-		"escaped rejected input":                                   {"4.10.2", `"><script>alert(1)</script>`, "release-4.10", nil, http.StatusBadRequest, 0},
+		"invalid version before other fields parse":                {"not-a-version", "release-4.10", nil, http.StatusBadRequest, 0},
+		"application validation while editing saved configuration": {"4.10.2", "", errors.New("an explicit ACS branch is required"), http.StatusConflict, 1},
+		"escaped rejected input":                                   {`"><script>alert(1)</script>`, "release-4.10", nil, http.StatusBadRequest, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			snapshot := app.Snapshot{}
@@ -654,7 +647,7 @@ func TestConfigurationErrorsPreserveSubmittedInputs(t *testing.T) {
 			}
 			application := &fakeApplication{snapshot: snapshot, err: tc.applyError}
 			b := newBrowser(t, application)
-			form := url.Values{"kind": {"configure"}, "version": {tc.version}, "branch": {tc.branch}, "pinning_pr": {tc.pinning}, "fact_repo": {"stackrox/fact"}, "fact_branch": {"release-0.3"}, "fact_stream": {"0.3"}, "collector_repo": {"stackrox/collector"}, "collector_branch": {"release-3.24"}, "collector_stream": {"3.24"}, "scanner_repo": {"stackrox/scanner"}, "scanner_branch": {"release-2.39"}, "scanner_stream": {"2.39"}}
+			form := url.Values{"kind": {"configure"}, "version": {tc.version}, "branch": {tc.branch}, "fact_repo": {"stackrox/fact"}, "fact_branch": {"release-0.3"}, "fact_stream": {"0.3"}, "collector_repo": {"stackrox/collector"}, "collector_branch": {"release-3.24"}, "collector_stream": {"3.24"}, "scanner_repo": {"stackrox/scanner"}, "scanner_branch": {"release-2.39"}, "scanner_stream": {"2.39"}}
 			w := b.post(form)
 			if w.Code != tc.status {
 				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
@@ -677,31 +670,7 @@ func TestConfigurationErrorsPreserveSubmittedInputs(t *testing.T) {
 			if len(application.actions) != tc.actions || !reflect.DeepEqual(application.snapshot, snapshot) {
 				t.Fatal("rejected draft changed the active session")
 			}
-			if name == "invalid PR URL on initial setup" {
-				form.Set("pinning_pr", "12345")
-				if corrected := b.post(form); corrected.Code != http.StatusSeeOther {
-					t.Fatal("corrected draft could not be submitted")
-				}
-				if len(application.actions) != 1 || application.actions[0].Config.PinningPR != 12345 {
-					t.Fatal("corrected PR number was not applied")
-				}
-				if err := application.actions[0].Config.Validate(); err != nil {
-					t.Fatal(err)
-				}
-			}
 		})
-	}
-}
-
-func TestPinningPRFieldExplainsAndConstrainsNumberInput(t *testing.T) {
-	b := newBrowser(t, &fakeApplication{})
-	w := httptest.NewRecorder()
-	b.handler.ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:8080/", nil))
-	body := w.Body.String()
-	for _, want := range []string{"Pinning PR number (optional)", `pattern="[0-9]+"`, `placeholder="12345"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("missing number guidance %q", want)
-		}
 	}
 }
 
@@ -804,7 +773,7 @@ func TestInvalidDraftKeepsEmptyStreamAndRecomputesReadOnlyBranches(t *testing.T)
 	config.Components[0].Branch = "test-release"
 	b := newBrowser(t, &fakeApplication{snapshot: app.Snapshot{Config: config}})
 	w := b.post(url.Values{
-		"kind": {"configure"}, "version": {"4.10.2"}, "pinning_pr": {"not-a-number"},
+		"kind": {"configure"}, "version": {"not-a-version"},
 		"fact_repo": {"acme/fact"}, "fact_stream": {""}, "fact_branch": {"forged-branch"},
 		"collector_stream": {"3.27"}, "collector_branch": {"stale-branch"},
 	})
@@ -883,11 +852,10 @@ func TestCompactReleaseSummaryAndIndividualImageResults(t *testing.T) {
 	factPublic.Image.ManifestDigest = "sha256:" + strings.Repeat("b", 64)
 	rows = append(rows, factKonflux, collectorCI, factPublic)
 	rows = append(rows, image("main", "acs", "konflux", "quay.io/fixture/release-main:5.0.1-rc.0", release.Yes))
-	application := &fakeApplication{snapshot: app.Snapshot{Config: validACS5Config(), Choices: release.Choices{Tags: map[string]string{"fact": "3.25.1", "collector": "3.25.4"}}, Assessment: release.Assessment{Images: rows, Pins: release.PinSummary{BranchStatus: release.Yes, PRNumber: 99, PRURL: "https://github.com/stackrox/stackrox/pull/99"}, Conditions: []release.Condition{{Name: "configuration", Status: release.Yes, Reason: "Release configuration is valid"}}}, Repositories: []release.Repository{{Source: release.Source{Name: "acs"}, PinningPR: &release.PR{Target: release.Target{Repo: "stackrox/stackrox", PR: 99}, State: "open", Evidence: observed}}}}}
+	application := &fakeApplication{snapshot: app.Snapshot{Config: validACS5Config(), Choices: release.Choices{Tags: map[string]string{"fact": "3.25.1", "collector": "3.25.4"}}, Assessment: release.Assessment{Images: rows, Pins: release.PinSummary{BranchStatus: release.Yes}, Conditions: []release.Condition{{Name: "configuration", Status: release.Yes, Reason: "Release configuration is valid"}}}, Repositories: []release.Repository{{Source: release.Source{Name: "acs"}}}}}
 	body := newBrowser(t, application).getBody(t)
 	for _, want := range []string{
-		"Fact: 3.25.1", "Collector: 3.25.4", "ACS pins: match selected tags", "Pin PR #99: Open",
-		`href="https://github.com/stackrox/stackrox/pull/99"`, "Available", "Not found", "Unable to check",
+		"✓ Complete", "Available", "Not found", "Unable to check",
 		`href="https://quay.io/repository/fixture/release-fact?tag=3.25.1-fast"`,
 		`href="https://quay.io/repository/fixture/release-main?tag=5.0.1-rc.0"`,
 		"Registry access denied",
@@ -903,9 +871,6 @@ func TestCompactReleaseSummaryAndIndividualImageResults(t *testing.T) {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("unexpected obsolete status/control %q", forbidden)
 		}
-	}
-	if !strings.Contains(body, `class="pill unknown" href="https://github.com/stackrox/stackrox/pull/99"`) {
-		t.Fatal("an open pin PR must not imply its proposed versions have merged")
 	}
 	components := between(t, body, `id="component-images-panel"`, `</section>`)
 	releaseImages := between(t, body, `id="release-images-panel"`, `</section>`)
@@ -1290,7 +1255,7 @@ func TestHomeKeepsSidebarAndReleaseTabs(t *testing.T) {
 	second := validACS5Config()
 	second.Version, second.Branch = "5.1.1", "release-5.1"
 	for _, config := range []release.Config{first, second} {
-		if err := state.SetInitialRelease(config, false); err != nil {
+		if err := state.SetInitialRelease(config); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1344,7 +1309,7 @@ func TestSaveUnboundConfigurationCreatesRelease(t *testing.T) {
 	form := url.Values{
 		"kind": {"configure"}, "tab": {"settings"},
 		"generation": {fmt.Sprint(session.Snapshot().Generation)},
-		"version":    {"5.0.1"}, "branch": {"release-5.0"}, "pinning_pr": {"23956"},
+		"version":    {"5.0.1"}, "branch": {"release-5.0"},
 		"fact_repo": {"stackrox/fact"}, "fact_stream": {"0.4"},
 		"collector_repo": {"stackrox/collector"}, "collector_stream": {"3.26"},
 	}
@@ -1403,8 +1368,7 @@ func TestSaveUnboundConfigurationCreatesRelease(t *testing.T) {
 	}
 	restarted := app.New(nil, nil, nil, dispatch.New(nil, nil, nil, dispatch.Options{}), nil, app.Options{Profiles: true, ReleaseState: reopened})
 	saved, active, _ := restarted.ReleaseProfiles()
-	if len(saved) != 2 || saved[0].Config.Version != "5.0.1" || saved[1].ID != active ||
-		restarted.Snapshot().PendingPinningPR != 23956 {
+	if len(saved) != 2 || saved[0].Config.Version != "5.0.1" || saved[1].ID != active {
 		t.Fatalf("restored state = %+v, active = %s", saved, active)
 	}
 }

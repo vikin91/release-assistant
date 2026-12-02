@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -48,11 +49,18 @@ func PinSignature(changes []PinChange) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
+var pinVersionRE = regexp.MustCompile(`^v?[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9][A-Za-z0-9.+-]*)?$`)
+
+// ValidPinVersion reports whether a version file contains a release or development version.
+func ValidPinVersion(version string) bool {
+	return pinVersionRE.MatchString(version)
+}
+
 // ReplacementPin preserves the existing newline convention of a single version line.
 func ReplacementPin(before, version string) (string, bool) {
 	line := strings.TrimSuffix(strings.TrimSuffix(before, "\n"), "\r")
 	current := strings.TrimSpace(line)
-	if _, _, _, ok := Version(current); !ok || strings.ContainsAny(line, "\r\n") {
+	if !ValidPinVersion(current) || strings.ContainsAny(line, "\r\n") {
 		return "", false
 	}
 	if strings.HasPrefix(current, "v") {
@@ -61,13 +69,28 @@ func ReplacementPin(before, version string) (string, bool) {
 	return strings.Replace(before, current, version, 1), true
 }
 
-// Duplicate returns the lowest open PR number with a verified matching diff.
-func (d PinDiscovery) Duplicate(signature string) int {
-	number := 0
-	for pr, match := range d.Files {
-		if match.Diff == signature && (number == 0 || pr < number) {
-			number = pr
+// HasCurrentPins reports whether the version files were verified at the observed branch head.
+func (r Repository) HasCurrentPins() bool {
+	return r.Head != "" && r.Pins.Head == r.Head && r.Pins.Evidence.Fresh()
+}
+
+// CompareVersions compares the required pins with selected final component versions.
+func (p Pins) CompareVersions(version string, selected map[string]string) Truth {
+	if p.Head == "" || !p.Evidence.Fresh() {
+		return ""
+	}
+	status := Yes
+	for name := range PinPaths(version) {
+		actual, want := p.Versions[name], selected[name]
+		if !ValidPinVersion(actual) {
+			return ""
+		}
+		if _, _, _, ok := Version(want); !ok {
+			return ""
+		}
+		if strings.TrimPrefix(actual, "v") != strings.TrimPrefix(want, "v") {
+			status = No
 		}
 	}
-	return number
+	return status
 }

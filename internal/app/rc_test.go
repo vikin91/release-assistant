@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"release-assistant/internal/dispatch"
@@ -91,7 +92,6 @@ func rcFixture(t *testing.T) (*Session, *fixture, *phaseImages) {
 	t.Helper()
 	s, f := newFixture()
 	c := configuration()
-	c.PinningPR = 23958
 	apply(t, s, Action{Kind: "configure", Config: c})
 	refreshAll(t, s)
 	for _, source := range c.Components {
@@ -100,9 +100,6 @@ func rcFixture(t *testing.T) (*Session, *fixture, *phaseImages) {
 	}
 	acs := f.repos["acs"]
 	acs.Pins.Versions = map[string]string{"fact": "0.3.77", "collector": "3.25.8"}
-	acs.PinningPR = &release.PR{Target: c.PinningTarget(), Base: c.Branch, SHA: "pin-head", State: "closed", Merged: true, MergeSHA: "pin-merge", Evidence: observed()}
-	acs.PinningEvidence = observed()
-	acs.PinningPins = acs.Pins
 	acs.Candidate = release.Candidate{
 		Target: release.Target{Repo: c.ACS().Repo, Tag: c.Version + "-rc.2"},
 		SHA:    "rc-commit", Number: 2, Evidence: observed(),
@@ -116,10 +113,8 @@ func rcFixture(t *testing.T) (*Session, *fixture, *phaseImages) {
 func TestRCMonitoringStartsOnDiscoveryWithoutPinning(t *testing.T) {
 	s, f, inspector := rcFixture(t)
 	c := s.config
-	c.PinningPR = 0
 	apply(t, s, Action{Kind: "configure", Config: c})
 	acs := f.repos["acs"]
-	acs.PinningPR = nil
 	acs.Pins = release.Pins{}
 	f.repos["acs"] = acs
 	rc := acs.Candidate
@@ -287,7 +282,17 @@ func TestRCPlanBindsValidationToTheCandidate(t *testing.T) {
 
 type rcRetryTransport struct {
 	*rcPlanner
-	posted []release.Proposal
+	posted   []release.Proposal
+	livePins release.Pins
+	pinReads int
+}
+
+func (tr *rcRetryTransport) ReadBranchPins(_ context.Context, branch, version string) (release.Pins, error) {
+	tr.pinReads++
+	if branch != "release-5.0" || version != "5.0.1" {
+		return release.Pins{}, errors.New("wrong release")
+	}
+	return tr.livePins, nil
 }
 
 func (tr *rcRetryTransport) ReadTarget(_ context.Context, target release.Target) (dispatch.Identity, error) {
@@ -315,7 +320,7 @@ func TestRCValidationRetryRespectsWriteAndConfirmationModes(t *testing.T) {
 				Target: target, SHA: proposal.SHA, Evidence: observed(),
 				Runs:      []release.Run{{Job: proposal.Job, ID: proposal.RunID, Status: "completed", Outcome: "cancelled", Eligible: true}},
 				Proposals: []release.Proposal{proposal},
-			}}}
+			}}, livePins: cloneRepository(f.repos["acs"]).Pins}
 			s.planner = tr
 			s.dispatcher = dispatch.New(tr, tr, tr, dispatch.Options{EnableWrites: mode.writes})
 			generation := s.Snapshot().Generation
@@ -340,6 +345,9 @@ func TestRCValidationRetryRespectsWriteAndConfirmationModes(t *testing.T) {
 				apply(t, s, Action{Kind: "queue-send", QueueID: queueID(t, s, proposal)})
 			}
 			if mode.writes {
+				if tr.pinReads != 1 {
+					t.Fatalf("live pin reads = %d, want 1", tr.pinReads)
+				}
 				if !slices.Equal(tr.posted, []release.Proposal{proposal}) {
 					t.Fatalf("expected exactly the authorized tag comment, got %v", tr.posted)
 				}
@@ -400,5 +408,63 @@ func TestNewCandidateReplacesImagesAndRevokesPreviousRetryAuthority(t *testing.T
 	err := s.Apply(t.Context(), Action{Kind: "queue-send", QueueID: id, Generation: snapshot.Generation})
 	if err == nil {
 		t.Fatal("accepted a retry for a superseded candidate")
+	}
+}
+
+func TestRCRetryPinBlockersStayInQueue(t *testing.T) {
+	for name, tc := range map[string]struct {
+		stale, atSend, automatic bool
+	}{
+		"cached mismatch":         {},
+		"cached stale pins":       {stale: true},
+		"live mismatch":           {atSend: true},
+		"live stale pins":         {atSend: true, stale: true},
+		"live automatic mismatch": {atSend: true, automatic: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, f, _ := rcFixture(t)
+			acs := f.repos["acs"]
+			rc := acs.Candidate
+			proposal := release.Proposal{Target: rc.Target, SHA: rc.SHA, Job: "checks", RunID: "51", Payload: "/retest checks tag:" + rc.Target.Tag}
+			tr := &rcRetryTransport{rcPlanner: &rcPlanner{plan: release.Plan{
+				Target: rc.Target, SHA: rc.SHA, Evidence: observed(),
+				Runs:      []release.Run{{Job: proposal.Job, ID: proposal.RunID, Eligible: true}},
+				Proposals: []release.Proposal{proposal},
+			}}, livePins: cloneRepository(acs).Pins}
+			pins := &acs.Pins
+			if tc.atSend {
+				pins = &tr.livePins
+			}
+			reason := "pins differ"
+			if tc.stale {
+				pins.Evidence.Historical = true
+				reason = "verified ACS release branch pins"
+			} else {
+				pins.Versions["fact"] = "0.3.99"
+			}
+			f.repos["acs"] = acs
+			s.planner = tr
+			s.dispatcher = dispatch.New(tr, tr, tr, dispatch.Options{EnableWrites: true})
+			if err := fetchSourcePolls(t, s, s.config.ACS(), pollTags, pollPRs, pollBuilds); err != nil {
+				t.Fatal(err)
+			}
+			id := queueID(t, s, proposal)
+			var err error
+			if tc.automatic {
+				apply(t, s, Action{Kind: "grant", Target: rc.Target, SHA: rc.SHA, Enabled: true})
+				apply(t, s, Action{Kind: "interactive", Enabled: false})
+				err = fetchSourcePolls(t, s, s.config.ACS(), pollBuilds)
+			} else {
+				err = s.Apply(t.Context(), Action{Kind: "queue-send", QueueID: id, Generation: s.generation})
+			}
+			if err == nil || !strings.Contains(err.Error(), reason) || len(tr.posted) != 0 {
+				t.Fatalf("err=%v writes=%v, want blocked by %q", err, tr.posted, reason)
+			}
+			if !slices.ContainsFunc(s.Snapshot().RetestQueue, func(item RetestItem) bool {
+				return item.ID == id && strings.Contains(item.Blocked, reason)
+			}) {
+				t.Fatalf("eligible RC retry missing its blocker: %+v", s.Snapshot().RetestQueue)
+			}
+		})
 	}
 }

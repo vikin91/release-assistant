@@ -62,7 +62,7 @@ func (s *ReleaseState) validateProfiles() {
 }
 
 // SetInitialRelease selects the saved profile for an explicitly configured CLI release.
-func (s *ReleaseState) SetInitialRelease(config release.Config, pinningOverride bool) error {
+func (s *ReleaseState) SetInitialRelease(config release.Config) error {
 	if config.Version == "" {
 		return nil
 	}
@@ -79,9 +79,6 @@ func (s *ReleaseState) SetInitialRelease(config release.Config, pinningOverride 
 			return fmt.Errorf("%s already tracks the %s stream; change its patch version in Settings", old.Label(), stream(config.Version))
 		}
 		profile = old
-	}
-	if pinningOverride || config.PinningPR != 0 {
-		storePinning(&next, config)
 	}
 	profile.Config = profileConfig(config)
 	next.Profiles = slices.Clone(next.Profiles)
@@ -102,19 +99,8 @@ func profileByID(profiles []ReleaseProfile, id string) (ReleaseProfile, bool) {
 	return profiles[idx], true
 }
 
-func storePinning(state *releaseStateFile, config release.Config) {
-	if config.PinningPR != 0 || config.DetectPinningPR || state.PinningPRs[config.Version].Branch != "" {
-		state.PinningPRs = maps.Clone(state.PinningPRs)
-		if state.PinningPRs == nil {
-			state.PinningPRs = make(map[string]savedPinningChoice)
-		}
-		state.PinningPRs[config.Version] = pinningChoice(config)
-	}
-}
-
 func profileConfig(config release.Config) release.Config {
 	config.Components = slices.Clone(config.Components)
-	config.PinningPR, config.ManualPinningPR, config.DetectPinningPR = 0, 0, false
 	return config
 }
 
@@ -165,7 +151,6 @@ func (s *Session) ProfileSnapshot(id string) (Snapshot, bool) {
 		work.config = profileConfig(p.Config)
 		work.restorePRChoices(s.options.ReleaseState)
 		work.restoreComponentTags(s.options.ReleaseState)
-		work.pendingPinningPR = s.options.ReleaseState.restorePinningChoice(&work.config)
 	}
 	return s.profileSnapshot(work, false, id), exists
 }
@@ -197,7 +182,6 @@ func (s *Session) applyProfile(a Action) error {
 		return fmt.Errorf("release profile no longer exists")
 	}
 	profile := next.Profiles[idx]
-	previousPinning := next.PinningPRs[profile.Config.Version]
 	switch a.Kind {
 	case "open-release":
 		return nil
@@ -220,10 +204,8 @@ func (s *Session) applyProfile(a Action) error {
 		if key := stream(profile.Config.Version); key != "" {
 			next.Releases = maps.Clone(next.Releases)
 			next.ComponentTags = maps.Clone(next.ComponentTags)
-			next.PinningPRs = maps.Clone(next.PinningPRs)
 			maps.DeleteFunc(next.Releases, func(version string, _ map[string]release.Choice) bool { return stream(version) == key })
 			maps.DeleteFunc(next.ComponentTags, func(version string, _ map[string]savedComponentTag) bool { return stream(version) == key })
-			maps.DeleteFunc(next.PinningPRs, func(version string, _ savedPinningChoice) bool { return stream(version) == key })
 		}
 	case "configure":
 		if profile.ID == s.activeProfile && a.Generation != s.generation {
@@ -239,10 +221,6 @@ func (s *Session) applyProfile(a Action) error {
 				return fmt.Errorf("%s already tracks the %s stream", other.Label(), key)
 			}
 		}
-		// Retain existing saved pinning choices when returning to a patch.
-		if profile.Config.Version == a.Config.Version || a.Config.PinningPR != 0 || a.Config.DetectPinningPR {
-			storePinning(&next, a.Config)
-		}
 		next.Profiles[idx].Config = profileConfig(a.Config)
 	}
 	if err := state.commit(next); err != nil {
@@ -255,7 +233,6 @@ func (s *Session) applyProfile(a Action) error {
 	}
 	if a.Kind == "configure" && profile.ID == s.activeProfile {
 		if slices.Equal(s.config.Components, a.Config.Components) && s.config.Version == a.Config.Version && s.config.Branch == a.Config.Branch {
-			s.updateProfilePinning(a.Config)
 			return nil
 		}
 		s.activeProfile = ""
@@ -265,8 +242,7 @@ func (s *Session) applyProfile(a Action) error {
 	if a.Kind == "configure" && profile.ID != next.ActiveProfile {
 		if work := s.profiles[profile.ID]; work != nil {
 			saved := next.Profiles[idx].Config
-			if work.config.Version != saved.Version || work.config.Branch != saved.Branch || !slices.Equal(work.config.Components, saved.Components) ||
-				state.file.PinningPRs[saved.Version] != previousPinning {
+			if work.config.Version != saved.Version || work.config.Branch != saved.Branch || !slices.Equal(work.config.Components, saved.Components) {
 				delete(s.profiles, profile.ID)
 				s.dispatcher.ForgetRelease(profile.ID)
 			}
@@ -290,27 +266,6 @@ func (s *Session) applyProfile(a Action) error {
 	return nil
 }
 
-func (s *Session) updateProfilePinning(config release.Config) {
-	before := pinningChoice(s.config)
-	if s.pendingPinningPR > 0 {
-		before.Number = s.pendingPinningPR
-	}
-	if before == pinningChoice(config) {
-		return
-	}
-	s.clearPinningSelection()
-	s.config = config
-	s.pendingPinningPR = 0
-	s.includePinningPR()
-	s.generation++
-	s.workRevision++
-	delete(s.polls, pollID{s.config.ACS().Repo, pollPRs})
-	select {
-	case s.changed <- struct{}{}:
-	default:
-	}
-}
-
 func (s *Session) activateProfile(id string) {
 	if s.monitorCancel != nil {
 		s.monitorCancel()
@@ -327,7 +282,6 @@ func (s *Session) activateProfile(id string) {
 			s.profiles[id] = s.releaseWork
 			s.restorePRChoices()
 			s.restoreComponentTags(s.options.ReleaseState)
-			s.pendingPinningPR = s.options.ReleaseState.restorePinningChoice(&s.config)
 		}
 	} else {
 		s.resumedAt = time.Now()

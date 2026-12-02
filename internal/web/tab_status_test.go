@@ -251,85 +251,35 @@ func TestWorkflowPinningAndRCStatuses(t *testing.T) {
 	missing.Evidence.Error = "registry unavailable"
 	assertTabStatus(t, s, "acs-rcs", tabNeedsAttention, "Unable to verify image")
 
-	acs.PinningPR.Merged, acs.PinningPR.State = false, "open"
-	acs.PinningPR.ReviewRequested = true
 	acs.Pins.Versions["fact"] = "3.25.0"
-	assertTabStatus(t, s, "acs-prs", tabInProgress, "Waiting for a requested review")
+	assertTabStatus(t, s, "acs-prs", tabActionNeeded, "branch pins differ")
 	assertTabStatus(t, s, "acs-rcs", tabNeedsAttention, "Unable to verify image")
-	acs.PinningPR.Merged = true
-	assertTabStatus(t, s, "acs-prs", tabNeedsAttention, "pins still differ")
 }
 
 func TestCreatePinningPRStatus(t *testing.T) {
 	for name, tc := range map[string]struct {
-		update func(*app.Snapshot, *release.Repository)
+		update func(*release.Repository)
 		want   tabState
 		reason string
 	}{
-		"merged PR contains the selected pins": {
-			want: tabComplete, reason: "PR #53 contains the selected component versions",
+		"matching branch pins": {want: tabComplete, reason: "branch pins match every selected component version"},
+		"differing branch pins": {
+			update: func(acs *release.Repository) { acs.Pins.Versions["fact"] = "3.25.0" },
+			want:   tabActionNeeded, reason: "branch pins differ",
 		},
-		"open PR contains the selected pins while waiting for review": {
-			update: func(_ *app.Snapshot, acs *release.Repository) {
-				acs.PinningPR.Merged, acs.PinningPR.State, acs.PinningPR.ReviewRequested = false, "open", true
-				acs.Pins.Versions["fact"] = "3.25.0"
-			},
-			want: tabComplete, reason: "PR #53 contains the selected component versions",
+		"historical branch pins": {
+			update: func(acs *release.Repository) { acs.Pins.Evidence.Historical = true },
+			want:   tabPending,
 		},
-		"branch already contains newer pins than the merged PR": {
-			update: func(s *app.Snapshot, acs *release.Repository) {
-				s.Choices.Tags["fact"], acs.Pins.Versions["fact"] = "3.25.2", "3.25.2"
-			},
-			want: tabComplete, reason: "branch pins match every selected component version",
-		},
-		"selected pins differ from the branch and merged PR": {
-			update: func(s *app.Snapshot, _ *release.Repository) {
-				s.Choices.Tags["fact"] = "3.25.2"
-			},
-			want: tabActionNeeded, reason: "PR #53 has different component versions",
-		},
-		"verified duplicate is already open": {
-			update: func(s *app.Snapshot, acs *release.Repository) {
-				s.Config.PinningPR, acs.PinningPR = 0, nil
-				s.PinningPreview.Duplicate = 54
-			},
-			want: tabComplete, reason: "Open PR #54",
-		},
-		"no matching PR after discovery": {
-			update: func(s *app.Snapshot, acs *release.Repository) {
-				s.Config.PinningPR, acs.PinningPR = 0, nil
-				acs.PinDiscovery.Evidence = acs.Evidence
-				acs.Pins.Versions["fact"] = "3.25.0"
-			},
-			want: tabActionNeeded, reason: "Select or create a pinning PR",
-		},
-		"matching branch pins without a pinning PR": {
-			update: func(s *app.Snapshot, acs *release.Repository) {
-				s.Config.PinningPR, acs.PinningPR = 0, nil
-				acs.PinDiscovery.Evidence = acs.Evidence
-			},
-			want: tabComplete, reason: "branch pins match every selected component version",
-		},
-		"historical matching branch pins without a pinning PR": {
-			update: func(s *app.Snapshot, acs *release.Repository) {
-				s.Config.PinningPR, acs.PinningPR = 0, nil
-				acs.PinDiscovery.Evidence = acs.Evidence
-				acs.Pins.Evidence.Historical = true
-			},
-			want: tabActionNeeded, reason: "Select or create a pinning PR",
-		},
-		"pinning evidence is historical": {
-			update: func(_ *app.Snapshot, acs *release.Repository) {
-				acs.PinningPins.Evidence.Historical = true
-				acs.Pins.Versions["fact"] = "3.25.0"
-			},
-			want: tabPending,
+		"pin read failed": {
+			update: func(acs *release.Repository) { acs.Pins.Evidence.Error = "pin file missing" },
+			want:   tabNeedsAttention, reason: "Unable to get",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := workflowStatusSnapshot()
 			if tc.update != nil {
-				tc.update(&s, &s.Repositories[len(s.Config.Components)])
+				tc.update(&s.Repositories[len(s.Config.Components)])
 			}
 			assertTabStatus(t, s, "create-pinning-pr", tc.want, tc.reason)
 		})
@@ -350,7 +300,7 @@ func TestWorkflowTabStatusIsRenderedWithAccessibleReason(t *testing.T) {
 		`class="tab-status action-needed" aria-hidden="true">→`,
 		`<strong>Action needed</strong> · Decide whether to include 1 PR.`,
 		`aria-label="4. ACS RCs · In progress · Images are available. Waiting for RC build checks."`,
-		`aria-label="Create pinning PR · Complete · Pinning PR #53 contains the selected component versions."`,
+		`aria-label="Create pinning PR · Complete · Actual ACS branch pins match every selected component version."`,
 	} {
 		if !strings.Contains(body, marker) {
 			t.Errorf("missing %q", marker)
@@ -385,7 +335,6 @@ func addWorkflowBuild(s *app.Snapshot, status, outcome string) {
 
 func workflowStatusSnapshot() app.Snapshot {
 	config := validACS5Config()
-	config.PinningPR = 53
 	evidence := release.Evidence{At: time.Now(), Known: true}
 	s := app.Snapshot{
 		Config:  config,
@@ -394,7 +343,7 @@ func workflowStatusSnapshot() app.Snapshot {
 			ReleaseVersion: config.Version, Evidence: evidence, Versions: map[string]string{"acs": config.Version + "-rc.2"},
 		},
 	}
-	pins := release.Pins{Evidence: evidence, Versions: map[string]string{}, Paths: map[string]string{}}
+	pins := release.Pins{Head: "acs-head", Evidence: evidence, Versions: map[string]string{}, Paths: map[string]string{}}
 	for _, source := range config.Components {
 		version := source.Stream + ".1"
 		s.Choices.Tags[source.Name] = version
@@ -416,12 +365,6 @@ func workflowStatusSnapshot() app.Snapshot {
 		Candidate: release.Candidate{
 			Target: release.Target{Repo: config.ACS().Repo, Tag: config.Version + "-rc.2"},
 			SHA:    "rc-commit", Number: 2, Evidence: evidence,
-		},
-		PinningEvidence: evidence,
-		PinningPins:     release.Pins{Evidence: evidence, Versions: map[string]string{"fact": "3.25.1", "collector": "3.25.1"}},
-		PinningPR: &release.PR{
-			Target: config.PinningTarget(), Base: config.Branch, SHA: "pin-head", State: "merged", Merged: true,
-			MergeSHA: "pin-merge", Evidence: evidence, ChecksEvidence: evidence,
 		},
 	})
 	for _, name := range []string{"main", "roxctl", "scanner-v4"} {

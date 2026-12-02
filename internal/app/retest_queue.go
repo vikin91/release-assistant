@@ -74,10 +74,6 @@ func (s *Session) retestTargets() map[release.Target]retestTarget {
 		for _, pr := range repo.PRs {
 			addPR(pr)
 		}
-		if pr := repo.PinningPR; pr != nil && pr.Target == s.config.PinningTarget() {
-			delete(targets, pr.Target)
-			addPR(*pr)
-		}
 	}
 	return targets
 }
@@ -105,7 +101,7 @@ func (s *Session) syncRetestQueue(views []dispatch.View, reports []release.Manua
 		ci[report.Target] = report
 	}
 	rc := s.repos["acs"].Candidate.Target
-	rcReady, writes := s.rcRetriesReady(), s.dispatcher.WritesEnabled()
+	rcPins, writes := s.rcBranchPins().CompareVersions(s.config.Version, s.choices.Tags), s.dispatcher.WritesEnabled()
 	for target, meta := range targets {
 		plan, view, report := s.plans[target], authority[target], ci[target]
 		offers := make(map[string]dispatch.Offer, len(view.Offers))
@@ -145,8 +141,10 @@ func (s *Session) syncRetestQueue(views []dispatch.View, reports []release.Manua
 				blocked = "Current PR identity could not be verified."
 			case !writes && blocked == "":
 				blocked = "Writes are disabled."
-			case target == rc && !rcReady:
-				blocked = "Waiting for verified release component pins before posting."
+			case target == rc && rcPins == release.No:
+				blocked = "ACS release branch pins differ from the selected component versions."
+			case target == rc && rcPins != release.Yes:
+				blocked = "Waiting for verified ACS release branch pins and selected component versions."
 			case !observed:
 				blocked = "Waiting for the posting eligibility check."
 			}

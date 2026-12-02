@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"release-assistant/internal/dispatch"
 	"release-assistant/internal/release"
 )
 
@@ -28,13 +27,12 @@ type (
 	}
 
 	dashboardState struct {
-		CreatedPinningPR dispatch.PinningReceipt              `json:"createdPinningPR,omitzero"`
-		Config           release.Config                       `json:"config"`
-		Repositories     map[string]release.Repository        `json:"repositories,omitempty"`
-		TagNames         map[string]ComponentTagNames         `json:"componentTagNames,omitempty"`
-		Plans            map[string]release.Plan              `json:"plans,omitempty"`
-		Images           map[string]dashboardImages           `json:"images,omitempty"`
-		Vulnerabilities  map[string]release.RCVulnerabilities `json:"vulnerabilities,omitempty"`
+		Config          release.Config                       `json:"config"`
+		Repositories    map[string]release.Repository        `json:"repositories,omitempty"`
+		TagNames        map[string]ComponentTagNames         `json:"componentTagNames,omitempty"`
+		Plans           map[string]release.Plan              `json:"plans,omitempty"`
+		Images          map[string]dashboardImages           `json:"images,omitempty"`
+		Vulnerabilities map[string]release.RCVulnerabilities `json:"vulnerabilities,omitempty"`
 	}
 
 	dashboardImages struct {
@@ -209,10 +207,6 @@ func dashboardRepository(previous, current release.Repository, completeTags bool
 		result.Head = previous.Head
 		result.Evidence = historicalEvidence(previous.Evidence, attempt)
 	}
-	if current.PinDiscovery.Evidence.At.IsZero() && previous.PinDiscovery.Evidence.Known {
-		result.PinDiscovery = previous.PinDiscovery
-		result.PinDiscovery.Evidence = historicalEvidence(previous.PinDiscovery.Evidence, current.PinDiscovery.Evidence)
-	}
 	if !current.PRListEvidence.Fresh() && previous.PRListEvidence.Known {
 		result.PRListEvidence = historicalEvidence(previous.PRListEvidence, current.PRListEvidence)
 	}
@@ -253,16 +247,6 @@ func dashboardRepository(previous, current release.Repository, completeTags bool
 	result.PreviousPins = dashboardPins(previous.PreviousPins, current.PreviousPins)
 	if current.Head == "" || current.Head == previous.Head {
 		result.Pins = dashboardPins(previous.Pins, current.Pins)
-	}
-	if current.PinningPR == nil && !current.PinningEvidence.Fresh() && previous.PinningPR != nil {
-		result.PinningPR = new(dashboardPR(*previous.PinningPR, release.PR{Evidence: current.PinningEvidence}))
-		result.PinningEvidence = historicalEvidence(previous.PinningEvidence, current.PinningEvidence)
-		result.PinningPins = dashboardPins(previous.PinningPins, current.PinningPins)
-	} else if current.PinningPR != nil && previous.PinningPR != nil && current.PinningPR.Target == previous.PinningPR.Target {
-		result.PinningPR = new(dashboardPR(*previous.PinningPR, *current.PinningPR))
-		if current.PinningPR.SHA == previous.PinningPR.SHA && current.PinningPR.MergeSHA == previous.PinningPR.MergeSHA {
-			result.PinningPins = dashboardPins(previous.PinningPins, current.PinningPins)
-		}
 	}
 	return result
 }
@@ -472,9 +456,6 @@ func (s *Session) dashboardImageTags(work *releaseWork, rc release.Candidate) ma
 func dashboardRevisions(repos []release.Repository, tags map[string]dashboardImages) map[release.Target]string {
 	result := make(map[release.Target]string)
 	for _, repo := range repos {
-		if pr := repo.PinningPR; pr != nil && pr.State == "open" && pr.Base == repo.Source.Branch {
-			result[pr.Target] = pr.SHA
-		}
 		for _, pr := range repo.PRs {
 			if pr.State == "open" && pr.Base == repo.Source.Branch {
 				result[pr.Target] = pr.SHA
@@ -493,7 +474,6 @@ func (s *Session) applyDashboard(x *Snapshot, work *releaseWork, profileID strin
 	if !ok || !sameDashboardConfig(work.config, saved.Config) {
 		return
 	}
-	x.CreatedPinningPR = saved.CreatedPinningPR
 	sources := append([]release.Source{work.config.ACS()}, work.config.Components...)
 	if x.Monitoring && !x.Loading {
 		x.Loading = slices.ContainsFunc(sources, func(source release.Source) bool {
@@ -511,9 +491,6 @@ func (s *Session) applyDashboard(x *Snapshot, work *releaseWork, profileID strin
 		var current release.Repository
 		if index >= 0 {
 			current = x.Repositories[index]
-		}
-		if pin := max(work.config.PinningPR, work.pendingPinningPR); old.PinningPR != nil && pin != 0 && old.PinningPR.Target.PR != pin {
-			old.PinningPR, old.PinningPins, old.PinningEvidence = nil, release.Pins{}, release.Evidence{}
 		}
 		repo := dashboardRepository(old, current, false, "")
 		if index < 0 {

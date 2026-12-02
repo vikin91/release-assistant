@@ -190,10 +190,8 @@ func checkPRList(t *testing.T, config release.Config, source release.Source, tab
 	repo := release.Repository{Source: source, PRs: []release.PR{open, candidate, closed, stale, clean, excluded, merged}}
 	section := componentPRSection(source.Name)
 	if tab == "acs-prs" {
-		config.PinningPR = 8
 		pin := pr(8, "open", "success")
 		pin.Base = source.Branch
-		repo.PinningPR = &pin
 		repo.PRs = append(repo.PRs, pin)
 		section = "acs-prs-pr-selection"
 	}
@@ -211,8 +209,8 @@ func checkPRList(t *testing.T, config release.Config, source release.Source, tab
 	if !strings.Contains(body, `name="`+section+`-filter" value="attention"`) {
 		t.Fatal("the PR list needs its own filter group")
 	}
-	if tab == "acs-prs" && (strings.Count(tabBody, "Open pinning PR #8</a>") != 1 || strings.Count(body, "change-8") != 1 || !strings.Contains(body, "data-open-section>Pinning PR</a>")) {
-		t.Fatal("expected one confirmed pinning PR row")
+	if tab == "acs-prs" && (strings.Count(body, "change-8") != 1 || strings.Contains(body, "Use as pinning PR")) {
+		t.Fatal("version update should use the ordinary ACS PR row")
 	}
 	hasIgnoredFilter := strings.Contains(body, `-filter" value="ignored"`)
 	if hasIgnoredFilter {
@@ -412,134 +410,6 @@ func TestACSPRRowShowsObservedFailuresWithoutRequiredSettings(t *testing.T) {
 	}
 	if !strings.Contains(body, `id="acs-pr-retries-24102"`) {
 		t.Fatal("check details should include the matching PR")
-	}
-}
-
-func TestPinDiscoveryRows(t *testing.T) {
-	for name, tc := range map[string]struct {
-		matches    int
-		incomplete bool
-		want       string
-	}{
-		"one candidate":      {1, false, "Suggested pinning PR"},
-		"several candidates": {2, false, "Several PRs change component pin files"},
-		"no candidates":      {0, false, "No open PR changes a component pin file"},
-		"partial discovery":  {1, true, "Pinning PR discovery incomplete"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			cfg := validACS5Config()
-			fresh := release.Evidence{Known: true, At: time.Now()}
-			repo := release.Repository{Source: cfg.ACS(), PinDiscovery: release.PinDiscovery{Files: map[int]release.PinFileMatch{}, Evidence: fresh}}
-			for n := 1; n <= 2; n++ {
-				repo.PRs = append(repo.PRs, release.PR{Target: release.Target{Repo: repo.Source.Repo, PR: n}, Base: cfg.Branch, SHA: "reviewed", State: "open", Evidence: fresh})
-				if n <= tc.matches {
-					repo.PinDiscovery.Files[n] = release.PinFileMatch{Head: "reviewed", Base: "base", Reason: "Changes FACT_VERSION."}
-				}
-			}
-			if tc.incomplete {
-				repo.PinDiscovery.Evidence.Error = "incomplete file inventory"
-			}
-			body := activityPanel(t, newBrowser(t, &fakeApplication{snapshot: app.Snapshot{Config: cfg, Repositories: []release.Repository{repo}}}).getBody(t), "acs-prs")
-			if !strings.Contains(body, tc.want) || strings.Count(body, "Use as pinning PR") != 2 || !strings.Contains(body, "2 open ·") || strings.Count(body, "Changes FACT_VERSION.") != tc.matches {
-				t.Fatal("unexpected pinning roles or choices", body)
-			}
-			if tc.want != "Suggested pinning PR" && strings.Contains(body, "Suggested pinning PR") {
-				t.Fatal("suggested without unique complete evidence")
-			}
-		})
-	}
-}
-
-func TestPinDetectionSetting(t *testing.T) {
-	cfg := validACS5Config()
-	form := makePage(app.Snapshot{Config: cfg}, "", "").ConfigForm
-	form.Set("kind", "configure")
-	form.Set("pinning_pr", "46")
-	form.Set("detect_pinning_pr", "true")
-	a, err := parseAction(&http.Request{Form: form}, cfg)
-	if err != nil || a.Config.PinningPR != 0 || a.Config.ManualPinningPR != 46 || !a.Config.DetectPinningPR {
-		t.Fatalf("detection override: %+v %v", a, err)
-	}
-	saved := makePage(app.Snapshot{Config: a.Config}, "", "").ConfigForm
-	saved.Set("kind", "configure")
-	saved.Del("detect_pinning_pr")
-	a, err = parseAction(&http.Request{Form: saved}, cfg)
-	if err != nil || a.Config.PinningPR != 46 || a.Config.DetectPinningPR {
-		t.Fatalf("restoring manual selection: %+v %v", a, err)
-	}
-}
-
-func TestSettingsKeepsPendingPinningChoiceWithItsRelease(t *testing.T) {
-	config := validACS5Config()
-	snapshot := app.Snapshot{Config: config, PendingPinningPR: 46}
-	application := &fakeApplication{snapshot: snapshot}
-	browser := newBrowser(t, application)
-	body := browser.getBody(t)
-	if !strings.Contains(activityPanel(t, body, "acs-prs"), "Pin PR #46: unverified") {
-		t.Fatal("saved pinning choice did not appear before verification")
-	}
-	form := makePage(snapshot, "", "").ConfigForm
-	if form.Get("pinning_pr") != "46" {
-		t.Fatal("settings did not show the saved pinning choice")
-	}
-	form.Set("kind", "configure")
-	form.Set("version", "5.0.2")
-	if response := browser.post(form); response.Code != http.StatusSeeOther {
-		t.Fatalf("changing release returned %d", response.Code)
-	}
-	if got := application.actions[0].Config.PinningPR; got != 0 {
-		t.Fatalf("carried pinning PR %d into another release", got)
-	}
-	form.Set("pinning_pr", "47")
-	if response := browser.post(form); response.Code != http.StatusSeeOther {
-		t.Fatalf("changing release with a new number returned %d", response.Code)
-	}
-	if got := application.actions[1].Config.PinningPR; got != 47 {
-		t.Fatalf("lost explicitly entered pinning PR, got %d", got)
-	}
-}
-
-func TestIncludedPinningPRShowsLockedChoiceControlsWhileAwaitingMerge(t *testing.T) {
-	for name, merged := range map[string]bool{"awaiting merge": false, "merged": true} {
-		t.Run(name, func(t *testing.T) {
-			c := validACS5Config()
-			c.PinningPR = 19
-			pr := release.PR{Target: c.PinningTarget(), Base: c.Branch, State: "open", Merged: merged, Title: "Release pins", Evidence: release.Evidence{Known: true, At: time.Now()}}
-			if merged {
-				pr.State = "merged"
-			}
-			snapshot := app.Snapshot{Config: c, Choices: release.Choices{PRs: map[release.Target]release.Choice{pr.Target: release.Included}}, Repositories: []release.Repository{{Source: c.ACS(), PRs: []release.PR{pr}, PinningPR: &pr}}}
-			page := activityPanel(t, newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t), "acs-prs")
-			list := between(t, page, `id="acs-prs-pr-selection-panel"`, "</section>")
-			count := "1 awaiting merge"
-			if merged {
-				count = "1 included and merged"
-			}
-			if !strings.Contains(list, count) || strings.Contains(list, "Use as pinning PR") {
-				t.Fatal("incorrect pinning PR action or count", list)
-			}
-			if !merged {
-				metadata := between(t, list, `class="pr-meta"`, "</div>")
-				choice := between(t, list, `class="pr-list-choice"`, "</div>")
-				if !strings.Contains(metadata, `class="pill yes" href="/?tab=acs-prs#pinning-details" data-open-section>Pinning PR</a>`) ||
-					!strings.Contains(choice, `<span class="pill">Included</span>`) || strings.Contains(choice, "pinning") {
-					t.Fatalf("incorrect pinning row layout: metadata=%s choice=%s", metadata, choice)
-				}
-				form := formContaining(t, list, `aria-label="PR 19 inclusion"`)
-				for _, label := range []string{"Include", "Exclude", "Ignore &amp; hide"} {
-					assertButtonTextDisabled(t, label, form, label, true)
-				}
-				if !strings.Contains(form, `value="included" aria-pressed="true"`) || !strings.Contains(form, `value="excluded" aria-pressed="false"`) {
-					t.Fatal("pinning PR should show Include as selected and Exclude as clear")
-				}
-			} else if strings.Count(list, ">Pinning PR</a>") != 1 || strings.Contains(list, `name="kind" value="choice"`) {
-				t.Fatal("merged pinning PR should only show its details link")
-			}
-			form := formContaining(t, list, `class="control-row pr-list-bulk"`)
-			for _, label := range []string{"Include all", "Exclude all", "Ignore &amp; hide all"} {
-				assertButtonTextDisabled(t, label, form, label, true)
-			}
-		})
 	}
 }
 

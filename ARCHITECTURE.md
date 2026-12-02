@@ -9,11 +9,13 @@
 2. **Retry every check that qualifies.** The purpose of retries is to
    get checks passing so PRs can merge and releases can proceed. Send failed
    and long-running checks to the responsible tool for a decision. Retry each
-   check the tool says can run again as soon as posting rules permit.
+   check the tool says can run again as soon as posting rules permit. For
+   ACS RC retries, also apply the branch-pin check in rule 9.
 3. **Do not add local barriers.** Do not block a retry because the
    release is unready, old run data is missing, or an unrelated read fails.
    If the retry tool cannot decide, show the reason. Ask the tool again
-   when new data arrives.
+   when new data arrives. The ACS RC branch-pin check in rule 9 is the
+   exception.
 4. **One tool owns each check.** A failed Actions check in
    **Test Konflux builds** cannot authorize a Konflux retry. Only Konflux Retest
    can decide if the build qualifies. CI Retest must never offer an Actions
@@ -42,7 +44,12 @@
 9. **Check permission at send time.** Start read-only unless the
    user enables writes. Start in Interactive mode when writes are enabled.
    Check current permission, the target revision, and the retry before each send.
-   Apply the label rules in [AGENTS.md](AGENTS.md).
+   Apply the label rules in [AGENTS.md](AGENTS.md). Before an ACS RC retry
+   in either Interactive or automatic mode, verify every selected component
+   version against the version file at the current ACS release branch head.
+   Check `FACT_VERSION` and `COLLECTOR_VERSION` for ACS 4.x and 5.x, plus
+   `SCANNER_VERSION` for ACS 4.x. If any pin is unverified or differs, withhold
+   the send and leave the eligible retry in the queue with the reason.
 10. **Identify the app in every comment.** Add a footer to each
     comment the app posts on the user's behalf. Include the Release Assistant
     name and version or build identifier.

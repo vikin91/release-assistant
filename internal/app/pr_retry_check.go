@@ -35,9 +35,6 @@ func (s *Session) retryCheckSource(a Action) (release.Source, bool) {
 			return pr.Target == a.Target && pr.SHA == a.SHA &&
 				pr.State == "open" && !pr.Merged && pr.Base == repo.Source.Branch
 		}
-		if pr := repo.PinningPR; pr != nil && pr.Target == a.Target {
-			return repo.Source, matches(*pr)
-		}
 		return repo.Source, slices.ContainsFunc(repo.PRs, matches)
 	}
 	return release.Source{}, false

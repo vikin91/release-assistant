@@ -42,10 +42,6 @@ type (
 	Config struct {
 		Version, Branch string
 		Components      []Source
-		PinningPR       int
-		// DetectPinningPR requests suggestions while retaining the inactive Settings value.
-		DetectPinningPR bool
-		ManualPinningPR int
 	}
 	// PR holds observations about a pull request and its checks.
 	PR struct {
@@ -102,24 +98,14 @@ type (
 		Belongs   Truth
 		Evidence  Evidence
 	}
-	// Pins separates actual branch pins from a proposed PR's values.
+	// Pins records version files read at a single commit.
 	Pins struct {
+		Head            string
 		Versions, Paths map[string]string
 		// Contents preserves formatting when replacing a version.
 		Contents map[string]string `json:",omitempty"`
 		// Failures records the safe read error for each component version file.
 		Failures map[string]string
-		Evidence Evidence
-	}
-	// PinFileMatch records a complete file comparison for one PR revision.
-	PinFileMatch struct {
-		Head, Base, Reason string
-		// Diff is empty until verified and "-" when the PR cannot match a pinning diff.
-		Diff string `json:",omitempty"`
-	}
-	// PinDiscovery records verified comparisons and whether all open PRs were inspected.
-	PinDiscovery struct {
-		Files    map[int]PinFileMatch
 		Evidence Evidence
 	}
 	// Repository is a partial, revision-bound discovery result.
@@ -135,15 +121,9 @@ type (
 		// TagsPending prevents an incomplete inventory from proving that tags are absent.
 		TagsPending bool
 
-		PinDiscovery PinDiscovery
-		Pins         Pins
+		Pins Pins
 		// PreviousPins records component versions at the preceding ACS patch tag.
-		PreviousPins Pins
-		// PinningPins uses the merge commit for a merged PR and its head otherwise.
-		PinningPins Pins
-		PinningPR   *PR
-		// PinningEvidence records the PR metadata request, including failure when no PR is returned.
-		PinningEvidence   Evidence
+		PreviousPins      Pins
 		PreviousPublished Truth
 		Evidence          Evidence
 	}
@@ -173,21 +153,12 @@ type (
 		Reason      string
 		Required    bool
 	}
-	// PinSummary compares selected versions with actual branch pins and a proposed PR.
+	// PinSummary compares selected versions with the ACS branch pins.
 	PinSummary struct {
 		BranchStatus                Truth
 		BranchSummary, BranchReason string
 		// BranchProblems lists specific missing inputs or failed requests.
-		BranchProblems             []string
-		PRNumber                   int
-		PRURL, PRSummary, PRReason string
-		PRStatus                   Truth
-		// PRVersionsStatus compares the PR's own pins with the selected versions.
-		PRVersionsStatus Truth
-		// PROpen identifies a verified open PR targeting the configured ACS branch.
-		PROpen bool
-		// PRProblems lists version mismatches, missing inputs, or failed PR requests.
-		PRProblems []string
+		BranchProblems []string
 	}
 	// Inventory binds image observations to the ACS release and confirmed component versions.
 	Inventory struct {
@@ -302,8 +273,6 @@ type (
 		ComponentBaseline []BaselineRecord
 		// PatchMayBeUnnecessary reports a published previous patch, no open ACS PRs, and unchanged component branch tips.
 		PatchMayBeUnnecessary bool
-		// PinningRecommendation describes a verified pinning change that the user can make.
-		PinningRecommendation string
 		ProposedTags          map[string]string
 		ReleaseGuides         map[string]string
 		Images                []ImageStatus
@@ -364,8 +333,8 @@ func (c Config) Validate() error {
 	if major == 4 && minor < 10 {
 		return fmt.Errorf("ACS 4.9 and older are not supported")
 	}
-	if !ValidRef(c.Branch) || c.PinningPR < 0 {
-		return fmt.Errorf("an explicit ACS branch and nonnegative pinning PR are required")
+	if !ValidRef(c.Branch) {
+		return fmt.Errorf("an explicit ACS branch is required")
 	}
 	names := map[string]bool{}
 	for _, s := range c.Components {
@@ -390,14 +359,6 @@ func (c Config) Validate() error {
 // ACS returns the configured StackRox release source.
 func (c Config) ACS() Source { return Source{Name: "acs", Repo: "stackrox/stackrox", Branch: c.Branch} }
 
-// PinningTarget identifies the explicitly supplied PR; zero means none was supplied.
-func (c Config) PinningTarget() Target {
-	if c.PinningPR <= 0 {
-		return Target{}
-	}
-	return Target{Repo: c.ACS().Repo, PR: c.PinningPR}
-}
-
 // String gives a stable display and map key representation.
 func (t Target) String() string {
 	if t.PR > 0 {
@@ -409,17 +370,6 @@ func (t Target) String() string {
 // Valid verifies that exactly one target kind is specified.
 func (t Target) Valid() bool {
 	return ValidRepo(t.Repo) && ((t.PR > 0 && t.Tag == "") || (t.PR == 0 && ValidRef(t.Tag)))
-}
-
-// Candidates counts open PR comparisons that identified at least one pin file.
-func (d PinDiscovery) Candidates() int {
-	count := 0
-	for _, match := range d.Files {
-		if match.Reason != "" {
-			count++
-		}
-	}
-	return count
 }
 
 // Fresh requires a successful current observation.

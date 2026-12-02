@@ -34,15 +34,6 @@ checks the four Scanner V2 retags with that release tag. The bundle uses
 `release-operator-bundle:vV-rc.N`. The separate catalog build uses
 `stackrox-operator-index:vV-rc.N-fast` outside the release snapshot.
 
-## Pinning PR build images
-
-PR build images use literal `IMAGE_URL` and `IMAGE_DIGEST` results from
-identity-verified PipelineRuns or their archived records. The assistant checks
-the reported immutable digest in Quay. The CI check results show build status
-independently of image availability.
-
-The ACS 5.0 main pipeline exports both image results. [ACS 5.0 main pipeline](https://github.com/stackrox/stackrox/blob/32ef302fd73a452b292add4a6a117ce753bcf72a/.tekton/main-pipeline.yaml)
-
 ## Source revisions
 
 The component CI definitions come from `scripts/ci/lib.sh`. Component

@@ -20,8 +20,6 @@ func retainDiscoveryFailure(previous, latest release.Repository, cause error) re
 	}
 	retained.Evidence = evidence
 	retained.PRListEvidence = latest.PRListEvidence
-	retained.PinDiscovery = latest.PinDiscovery
-	retained.PinDiscovery.Evidence = evidence
 	if previous.Source.Name == "acs" || latest.Source.Name == "acs" {
 		retained.Candidate = latest.Candidate
 		if retained.Candidate.Evidence.At.IsZero() {
@@ -50,31 +48,6 @@ func retainDiscoveryFailure(previous, latest release.Repository, cause error) re
 	}
 	for i := range retained.Tags {
 		retained.Tags[i].Evidence.Known = false
-	}
-	retained.PinningPins.Evidence = evidence
-	retained.PinningPins.Failures = nil
-	retained.PinningEvidence = latest.PinningEvidence
-	if retained.PinningEvidence.At.IsZero() {
-		retained.PinningEvidence = evidence
-	}
-	if retained.PinningPR != nil {
-		pr := *retained.PinningPR
-		pr.Evidence, pr.ChecksEvidence = retained.PinningEvidence, retained.PinningEvidence
-		pr.Evidence.Known, pr.ChecksEvidence.Known = false, false
-		pr.CheckResultsEvidence.Known = false
-		retained.PinningPR = &pr
-	}
-	if latest.PinningPR != nil {
-		retained.PinningPR = latest.PinningPR
-		retained.PinningPins = latest.PinningPins
-		if latest.PinningPR.Evidence.Fresh() {
-			index := slices.IndexFunc(retained.PRs, func(pr release.PR) bool { return pr.Target == latest.PinningPR.Target })
-			if index < 0 {
-				retained.PRs = append(retained.PRs, *latest.PinningPR)
-			} else {
-				retained.PRs[index] = *latest.PinningPR
-			}
-		}
 	}
 	return retained
 }

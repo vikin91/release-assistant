@@ -64,19 +64,11 @@ func TestPRStateRestoresChoicesByPatchRelease(t *testing.T) {
 		t.Fatal(err)
 	}
 	config.Version = "v5.0.1"
-	config.PinningPR = acs.PR
 	restarted := session(reloaded, config)
-	want := map[release.Target]release.Choice{fact: release.Included, collector: release.Excluded, acs: release.Included, hidden: release.Ignored}
+	want := map[release.Target]release.Choice{fact: release.Included, collector: release.Excluded, acs: release.Excluded, hidden: release.Ignored}
 	if got := restarted.Snapshot().Choices.PRs; !maps.Equal(got, want) {
 		t.Fatalf("startup choices = %v, want %v", got, want)
 	}
-	config.PinningPR = 0
-	apply(t, restarted, Action{Kind: "configure", Config: config})
-	want[acs] = release.Excluded
-	if got := restarted.Snapshot().Choices.PRs; !maps.Equal(got, want) {
-		t.Fatalf("choices after clearing pinning role = %v, want %v", got, want)
-	}
-
 	apply(t, restarted, Action{Kind: "choice", Target: hidden, Choice: release.Included})
 	if got := restarted.Snapshot().Choices.PRs[hidden]; got != release.Included {
 		t.Fatalf("restored hidden PR = %q, want included", got)

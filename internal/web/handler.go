@@ -261,9 +261,6 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 	page := s.makePage("", "", profileID, r.PostForm.Get("tab"), kind == "configure")
 	snapshot := page.Snapshot
 	current := snapshot.Config
-	if snapshot.PendingPinningPR > 0 {
-		current.PinningPR = snapshot.PendingPinningPR
-	}
 	action, err := parseAction(r, current)
 	if err != nil {
 		s.renderError(w, r, err, http.StatusBadRequest)
@@ -517,27 +514,6 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 			return a, fmt.Errorf("ACS version must be a final semantic patch version")
 		}
 		config := release.Config{Version: version, Branch: form.Get("branch")}
-		if form.Get("pinning_pr") != "" {
-			n, err := strconv.Atoi(form.Get("pinning_pr"))
-			if err != nil {
-				return a, fmt.Errorf("pinning PR must be a number, for example 12345 (not a URL)")
-			}
-			if n < 0 {
-				return a, fmt.Errorf("pinning PR must be nonnegative")
-			}
-			config.PinningPR = n
-		}
-		if form.Get("detect_pinning_pr") == "true" {
-			config.DetectPinningPR = true
-			config.ManualPinningPR = config.PinningPR
-			config.PinningPR = 0
-		}
-		// An unchanged field still describes the release shown when the form was opened.
-		if current.Validate() == nil &&
-			(strings.TrimPrefix(version, "v") != strings.TrimPrefix(current.Version, "v") || config.Branch != current.Branch) &&
-			config.PinningPR == current.PinningPR && config.DetectPinningPR == current.DetectPinningPR && config.ManualPinningPR == current.ManualPinningPR {
-			config.PinningPR, config.ManualPinningPR, config.DetectPinningPR = 0, 0, false
-		}
 		for _, name := range []string{"fact", "collector", "scanner"} {
 			if name == "scanner" && major == 5 {
 				continue
@@ -566,10 +542,6 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 	case "create-pinning-pr":
 		if a.ID == "" {
 			return a, fmt.Errorf("the reviewed pinning request is missing")
-		}
-	case "use-pinning-pr":
-		if a.Target.PR < 1 || !a.Target.Valid() || a.SHA == "" {
-			return a, fmt.Errorf("pinning PR selection requires the reviewed PR and SHA")
 		}
 	case "check-pr-retries", "refresh-pr":
 		if a.Target.PR < 1 || !a.Target.Valid() || a.SHA == "" {

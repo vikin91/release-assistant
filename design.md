@@ -28,32 +28,29 @@ timing. GitHub required-check settings inform the UI.
 
 ## Discovery and evidence
 
-1. A valid configuration specifies an ACS version and target branch, component repositories, release branches and streams, and an optional pinning PR. The CLI seeds component streams for supported versions. The browser derives branches from streams and retains CLI branch overrides while the corresponding component input stays the same.
+1. A valid configuration specifies an ACS version and target branch, component repositories, release branches and streams. The CLI seeds component streams for supported versions. The browser derives branches from streams and retains CLI branch overrides while the corresponding component input stays the same.
 2. PR discovery and active checks run independently of tag selection. The user can select open PRs throughout the release. Included PRs that close without merging remain actionable. For a merged component PR, the session retains any inclusion choice and checks the merge's containment in the selected tag.
-3. Discovery uses Git tags ordered by semantic version. Tag eligibility requires a final version in the configured stream and verified ancestry on the release branch. A newer tag is an option until the user selects it. A verified merged pinning PR can initialize untouched tag choices from the versions at its merge commit. The chosen tag includes every change in its history.
+3. Discovery uses Git tags ordered by semantic version. Tag eligibility requires a final version in the configured stream and verified ancestry on the release branch. A newer tag is an option until the user selects it. Version files at the verified ACS release branch head can initialize untouched choices after tag verification. The chosen tag includes every change in its history.
 4. Observations carry source identity, time, and current availability. A failed read may preserve prior values for display. Conditions that require current evidence stay unconfirmed until a successful refresh. Independent work can continue during a source outage.
 5. Konflux verification ties a PipelineRun to the repository, commit, GitHub check run, and PR or tag ref. Without that evidence, a displayed status or build creation failure cannot authorize a retry. Conforma findings remain advisory. Reviewing a finding records a session decision.
-6. The registry inspector derives component and RC.0 references from the saved catalog. Pinning PR output images use the URL and digest reported by an identity-verified run. Registry checks report availability independently of build status. [Image naming patterns](internal/images/patterns.md)
+6. The registry inspector derives component and RC references from the saved catalog. Registry checks report availability independently of build status. [Image naming patterns](internal/images/patterns.md)
 
-## Readiness and RC.0
+## Pinning and release candidates
 
-Readiness to create RC.0 requires the included PRs to merge into their
-configured branches, selected component tags to cover the intended changes,
-both component image families to be available, and the actual ACS branch pins
-to match the selected versions. Each inclusion choice takes effect immediately.
-The release assessment accepts an empty selection.
+The verified ACS release branch head supplies the current pins. ACS 4.x and
+5.x use `FACT_VERSION` and `COLLECTOR_VERSION`. ACS 4.x also uses
+`SCANNER_VERSION`. Pinning is complete when the selected versions match all
+required files. The creation preview requires verified tags and current pins.
+An explicit click with writes enabled sends the request through the dispatcher,
+which checks the branch head and reviewed file contents before creating the
+PR. Version-file PRs follow the ordinary ACS PR workflow.
 
-When the component prerequisites are met, the assistant can recommend creating
-or updating a pinning PR and name the version files and target versions that
-need to change. The UI reports proposed pinning PR versions and actual
-release-branch pins separately.
-
-RC.0 monitoring requires a supplied pinning PR, a verified merge into the
-configured ACS branch, and current branch pins that match selected component
-tags. It follows the tag, CI and Konflux image availability, and validation
-checks on the candidate commit. Eligible Konflux jobs can receive tag retry
-comments through the normal dispatch path. The user starts the upstream release
-workflow and reruns GitHub Actions in GitHub.
+Monitoring starts when GitHub verifies the current candidate tag and commit.
+Konflux Retest determines which jobs qualify. Before posting an RC retry in
+Interactive or automatic mode, dispatch verifies that the current branch pins
+match every selected component version. The queue retains eligible retries
+and explains a missing verification or a version mismatch. See
+[architecture rules 2, 3, 5, and 9](ARCHITECTURE.md).
 
 ## Write permissions
 

@@ -55,8 +55,7 @@ func (f *fixture) Discover(ctx context.Context, r DiscoveryRequest) (release.Rep
 		if !r.Reads(ReadPRs) {
 			repo.PRs = slices.DeleteFunc(repo.PRs, func(p release.PR) bool {
 				tracked := r.Reads(ReadTargets) && slices.Contains(r.Tracked, p.Target)
-				pinning := r.Reads(ReadPins) && p.Target.PR == r.PinningPR
-				return !tracked && !pinning
+				return !tracked
 			})
 		}
 		if !r.Reads(ReadChecks) {
@@ -67,9 +66,6 @@ func (f *fixture) Discover(ctx context.Context, r DiscoveryRequest) (release.Rep
 		}
 		if !r.Reads(ReadPins) {
 			repo.Pins = release.Pins{}
-			repo.PinningPR = nil
-			repo.PinningPins = release.Pins{}
-			repo.PinningEvidence = release.Evidence{}
 		}
 	}
 	if f.fail[r.Source.Name] {
@@ -121,7 +117,7 @@ func configuration() release.Config {
 func newFixture() (*Session, *fixture) {
 	c := configuration()
 	f := &fixture{repos: map[string]release.Repository{}, calls: map[string]int{}, fail: map[string]bool{}}
-	f.repos["acs"] = release.Repository{Source: c.ACS(), Head: "acs-head", Evidence: observed(), Pins: release.Pins{Versions: map[string]string{"fact": "0.3.76", "collector": "3.25.7"}, Paths: map[string]string{"fact": "FACT_VERSION", "collector": "COLLECTOR_VERSION"}, Evidence: observed()}}
+	f.repos["acs"] = release.Repository{Source: c.ACS(), Head: "acs-head", Evidence: observed(), Pins: release.Pins{Head: "acs-head", Versions: map[string]string{"fact": "0.3.76", "collector": "3.25.7"}, Paths: map[string]string{"fact": "FACT_VERSION", "collector": "COLLECTOR_VERSION"}, Evidence: observed()}}
 	for _, source := range c.Components {
 		version := "0.3.77"
 		if source.Name == "collector" {
@@ -171,7 +167,7 @@ func TestFixtureReleaseWorkflow(t *testing.T) {
 		apply(t, s, Action{Kind: "tag", Component: source.Name, Tag: tag.Name, SHA: tag.SHA})
 	}
 	refreshAll(t, s)
-	if assessment := s.Snapshot().Assessment; assessment.Ready || assessment.PinningRecommendation == "" {
+	if assessment := s.Snapshot().Assessment; assessment.Ready || assessment.Pins.BranchStatus != release.No {
 		t.Fatal("an open PR should affect its own readiness condition while allowing pinning")
 	}
 	fact.PRs[0].State = "merged"
@@ -180,8 +176,8 @@ func TestFixtureReleaseWorkflow(t *testing.T) {
 	f.repos["fact"] = fact
 	refreshAll(t, s)
 	x := s.Snapshot()
-	if x.Assessment.PinningRecommendation == "" || x.Assessment.Ready {
-		t.Fatal("expected pinning recommendation", x.Assessment)
+	if x.Assessment.Pins.BranchStatus != release.No || x.Assessment.Ready {
+		t.Fatal("expected verified pin mismatch", x.Assessment)
 	}
 	acs := f.repos["acs"]
 	acs.Pins.Versions = map[string]string{"fact": "0.3.77", "collector": "3.25.8"}
@@ -237,6 +233,9 @@ func TestStaleGenerationAndCopiedSnapshots(t *testing.T) {
 func TestPollingBackoffRecoveryAndBrowserIndependence(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := newFixture()
+		acs := f.repos["acs"]
+		acs.Pins = release.Pins{}
+		f.repos["acs"] = acs
 		s.options = Options{RefreshIntervals: DefaultRefreshIntervals(time.Minute, time.Minute), Poll: time.Minute, Discovery: time.Minute, BackoffCap: 4 * time.Minute, Timeout: time.Minute}
 		apply(t, s, Action{Kind: "configure", Config: configuration()})
 		f.fail["fact"] = true
@@ -271,6 +270,9 @@ func TestConfigurationStartsInitialLoadWithoutWaitingForPoll(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				s, f := newFixture()
+				acs := f.repos["acs"]
+				acs.Pins = release.Pins{}
+				f.repos["acs"] = acs
 				f.fail["fact"] = fail
 				ctx, cancel := context.WithCancel(t.Context())
 				done := make(chan struct{})
@@ -435,10 +437,9 @@ func TestBulkComponentPRChoices(t *testing.T) {
 func TestBulkACSPRChoices(t *testing.T) {
 	s, f := newFixture()
 	config := configuration()
-	config.PinningPR = 19
 	apply(t, s, Action{Kind: "configure", Config: config})
 	acs, fact := f.repos["acs"], f.repos["fact"]
-	pinning := config.PinningTarget()
+	pinning := release.Target{Repo: acs.Source.Repo, PR: 19}
 	backport := release.Target{Repo: acs.Source.Repo, PR: 20}
 	closed := release.Target{Repo: acs.Source.Repo, PR: 21}
 	component := release.Target{Repo: fact.Source.Repo, PR: 22}
@@ -458,8 +459,8 @@ func TestBulkACSPRChoices(t *testing.T) {
 		if choices[backport] != choice || choices[closed] != choice {
 			t.Errorf("bulk %s missed ACS PRs: %v", choice, choices)
 		}
-		if choices[pinning] != release.Included || choices[component] != release.Excluded {
-			t.Errorf("bulk %s changed the pinning PR or component PR: %v", choice, choices)
+		if choices[pinning] != choice || choices[component] != release.Excluded {
+			t.Errorf("bulk %s mishandled the version update PR or component PR: %v", choice, choices)
 		}
 	}
 	acs.PRs = acs.PRs[:2]
@@ -481,17 +482,16 @@ func TestActionLogFailureVisibleAndNoCredentialFields(t *testing.T) {
 		t.Fatal("log failure hidden")
 	}
 }
-func TestPinningInputPreservesContextAndNewReleaseClearsIt(t *testing.T) {
+func TestSavingSameReleasePreservesTagsAndNewReleaseClearsThem(t *testing.T) {
 	s, f := newFixture()
 	c := configuration()
 	apply(t, s, Action{Kind: "configure", Config: c})
 	refreshAll(t, s)
 	tag := f.repos["fact"].Tags[0]
 	apply(t, s, Action{Kind: "tag", Component: "fact", Tag: tag.Name, SHA: tag.SHA})
-	c.PinningPR = 123
 	apply(t, s, Action{Kind: "configure", Config: c})
 	if s.Snapshot().Choices.Tags["fact"] != tag.Name {
-		t.Fatal("pinning PR input lost selected tag")
+		t.Fatal("saving the same release lost the selected tag")
 	}
 	c.Version = "5.0.2"
 	apply(t, s, Action{Kind: "configure", Config: c})

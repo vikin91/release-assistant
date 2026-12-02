@@ -1,18 +1,15 @@
 package app
 
 import (
-	"fmt"
-	"strings"
 	"testing"
 
 	"release-assistant/internal/release"
 )
 
-func mergedPinFixture(t *testing.T, scanner bool) (*Session, *fixture, release.Config) {
+func branchPinFixture(t *testing.T, scanner bool) (*Session, *fixture, release.Config) {
 	t.Helper()
 	s, f := newFixture()
 	config := configuration()
-	config.PinningPR = 123
 	if scanner {
 		config.Version = "4.11.1"
 		config.Branch = "release-4.11"
@@ -22,17 +19,16 @@ func mergedPinFixture(t *testing.T, scanner bool) (*Session, *fixture, release.C
 	}
 	acs := f.repos["acs"]
 	acs.Source = config.ACS()
-	acs.PinningPR = &release.PR{Target: release.Target{Repo: config.ACS().Repo, PR: 123}, Base: config.Branch, State: "closed", Merged: true, SHA: "pr-head", MergeSHA: "merged-pin", Evidence: observed()}
-	acs.PinningPins = release.Pins{Versions: map[string]string{"fact": "0.3.77", "collector": "v3.25.8", "scanner": "2.40.1"}, Evidence: observed()}
+	acs.Pins = release.Pins{Head: acs.Head, Versions: map[string]string{"fact": "0.3.77", "collector": "v3.25.8", "scanner": "2.40.1"}, Evidence: observed()}
 	f.repos["acs"] = acs
 	apply(t, s, Action{Kind: "configure", Config: config})
 	return s, f, config
 }
 
-func TestMergedPinningPRInitializesTagsInAnyDiscoveryOrder(t *testing.T) {
+func TestBranchPinsInitializeTagsInAnyDiscoveryOrder(t *testing.T) {
 	for name, acsFirst := range map[string]bool{"ACS first": true, "components first": false} {
 		t.Run(name, func(t *testing.T) {
-			s, _, config := mergedPinFixture(t, true)
+			s, _, config := branchPinFixture(t, true)
 			sources := append([]release.Source{}, config.Components...)
 			if acsFirst {
 				sources = append([]release.Source{config.ACS()}, sources...)
@@ -50,8 +46,8 @@ func TestMergedPinningPRInitializesTagsInAnyDiscoveryOrder(t *testing.T) {
 					t.Errorf("%s selected=%q, want %q", component, snapshot.Choices.Tags[component], want)
 				}
 			}
-			if snapshot.Assessment.Ready {
-				t.Fatal("defaults were confused with current branch pins")
+			if snapshot.Assessment.Pins.BranchStatus != release.Yes {
+				t.Fatal("verified defaults did not match branch pins")
 			}
 			if !snapshot.Interactive {
 				t.Fatal("default tag choice disabled interactive mode")
@@ -65,14 +61,14 @@ func TestMergedPinningPRInitializesTagsInAnyDiscoveryOrder(t *testing.T) {
 	}
 }
 
-func TestMergedPinDefaultsPreserveUserChangesAndInvalidatedChoices(t *testing.T) {
-	s, f, config := mergedPinFixture(t, false)
+func TestBranchPinDefaultsPreserveUserChangesAndInvalidatedChoices(t *testing.T) {
+	s, f, config := branchPinFixture(t, false)
 	fact := f.repos["fact"]
 	fact.Tags = append(fact.Tags, release.Tag{Name: "0.3.78", SHA: "newer", Belongs: release.Yes, Evidence: observed()})
 	f.repos["fact"] = fact
 	refreshAll(t, s)
 	if s.Snapshot().Choices.Tags["fact"] != "0.3.77" {
-		t.Fatal("default did not use merged PR version")
+		t.Fatal("default did not use the branch pin")
 	}
 	apply(t, s, Action{Kind: "tag", Component: "fact", Tag: "0.3.78", SHA: "newer"})
 	refreshAll(t, s)
@@ -89,39 +85,12 @@ func TestMergedPinDefaultsPreserveUserChangesAndInvalidatedChoices(t *testing.T)
 	}
 }
 
-func TestPinningPRDefaultsRequireMergedVerifiedMatchingEvidence(t *testing.T) {
+func TestBranchPinDefaultsPreservePartialTagUncertainty(t *testing.T) {
 	for name, mutate := range map[string]func(*fixture){
-		"open PR": func(f *fixture) {
-			r := f.repos["acs"]
-			r.PinningPR.Merged = false
-			r.PinningPR.State = "open"
-			f.repos["acs"] = r
-		},
-		"closed unmerged PR":    func(f *fixture) { r := f.repos["acs"]; r.PinningPR.Merged = false; f.repos["acs"] = r },
-		"wrong PR":              func(f *fixture) { r := f.repos["acs"]; r.PinningPR.Target.PR++; f.repos["acs"] = r },
-		"wrong base":            func(f *fixture) { r := f.repos["acs"]; r.PinningPR.Base = "master"; f.repos["acs"] = r },
-		"wrong repository":      func(f *fixture) { r := f.repos["acs"]; r.PinningPR.Target.Repo = "acme/elsewhere"; f.repos["acs"] = r },
-		"unknown merge commit":  func(f *fixture) { r := f.repos["acs"]; r.PinningPR.MergeSHA = ""; f.repos["acs"] = r },
-		"PR observation failed": func(f *fixture) { r := f.repos["acs"]; r.PinningPR.Evidence.Known = false; f.repos["acs"] = r },
-		"pin read failed":       func(f *fixture) { r := f.repos["acs"]; r.PinningPins.Evidence.Known = false; f.repos["acs"] = r },
-	} {
-		t.Run(name, func(t *testing.T) {
-			s, f, _ := mergedPinFixture(t, false)
-			mutate(f)
-			refreshAll(t, s)
-			if len(s.Snapshot().Choices.Tags) != 0 {
-				t.Fatal("unverified or unrelated PR initialized tags")
-			}
-		})
-	}
-}
-
-func TestMergedPinDefaultsPreservePartialTagUncertainty(t *testing.T) {
-	for name, mutate := range map[string]func(*fixture){
-		"outside stream": func(f *fixture) { r := f.repos["acs"]; r.PinningPins.Versions["fact"] = "0.4.7"; f.repos["acs"] = r },
+		"outside stream": func(f *fixture) { r := f.repos["acs"]; r.Pins.Versions["fact"] = "0.4.7"; f.repos["acs"] = r },
 		"nonfinal version": func(f *fixture) {
 			r := f.repos["acs"]
-			r.PinningPins.Versions["fact"] = "0.3.77-rc.1"
+			r.Pins.Versions["fact"] = "0.3.77-rc.1"
 			f.repos["acs"] = r
 		},
 		"missing tag":          func(f *fixture) { r := f.repos["fact"]; r.Tags = nil; f.repos["fact"] = r },
@@ -130,7 +99,7 @@ func TestMergedPinDefaultsPreservePartialTagUncertainty(t *testing.T) {
 		"stale tag":            func(f *fixture) { r := f.repos["fact"]; r.Tags[0].Evidence.Known = false; f.repos["fact"] = r },
 	} {
 		t.Run(name, func(t *testing.T) {
-			s, f, _ := mergedPinFixture(t, false)
+			s, f, _ := branchPinFixture(t, false)
 			mutate(f)
 			refreshAll(t, s)
 			snapshot := s.Snapshot()
@@ -141,8 +110,8 @@ func TestMergedPinDefaultsPreservePartialTagUncertainty(t *testing.T) {
 	}
 }
 
-func TestMergedPinDefaultsDoNotReplaceEarlierManualSelection(t *testing.T) {
-	s, f, config := mergedPinFixture(t, false)
+func TestBranchPinDefaultsDoNotReplaceEarlierManualSelection(t *testing.T) {
+	s, f, config := branchPinFixture(t, false)
 	fact := f.repos["fact"]
 	fact.Tags = append(fact.Tags, release.Tag{Name: "0.3.78", SHA: "manual", Belongs: release.Yes, Evidence: observed()})
 	f.repos["fact"] = fact
@@ -156,19 +125,36 @@ func TestMergedPinDefaultsDoNotReplaceEarlierManualSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if s.Snapshot().Choices.Tags["fact"] != "0.3.78" {
-		t.Fatal("merged PR replaced an existing choice")
+		t.Fatal("branch pin replaced an existing choice")
 	}
 	entries := s.Snapshot().LogEntries
 	defaults := 0
 	for _, entry := range entries {
-		if entry.Decision == "tag-from-pinning-pr" {
+		if entry.Decision == "tag-from-branch-pin" {
 			defaults++
-			if !strings.Contains(entry.Result, fmt.Sprint(config.PinningPR)) {
-				t.Fatal("tag default lacks PR provenance")
-			}
 		}
 	}
 	if defaults != 1 {
 		t.Fatalf("got %d defaults, want only the untouched collector", defaults)
+	}
+}
+
+func TestBranchPinDefaultsWaitForCurrentHead(t *testing.T) {
+	s, f, config := branchPinFixture(t, false)
+	acs := f.repos["acs"]
+	acs.Pins.Head = "previous-head"
+	f.repos["acs"] = acs
+	refreshAll(t, s)
+	if len(s.Snapshot().Choices.Tags) != 0 {
+		t.Fatal("stale branch pins initialized a component tag")
+	}
+	apply(t, s, Action{Kind: "clear-tag", Component: "fact"})
+	acs.Pins.Head = acs.Head
+	f.repos["acs"] = acs
+	if err := s.Refresh(t.Context(), s.generation, config.ACS(), true); err != nil {
+		t.Fatal(err)
+	}
+	if tags := s.Snapshot().Choices.Tags; tags["fact"] != "" || tags["collector"] != "3.25.8" {
+		t.Fatalf("branch defaults ignored the explicit clear or failed to select Collector: %v", tags)
 	}
 }

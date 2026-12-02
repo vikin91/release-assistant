@@ -14,10 +14,6 @@
           <td><input id="config-version" name="version" required value="{{.ConfigForm.Get "version"}}" placeholder="5.0.1"></td></tr>
         <tr><th scope="row"><label for="config-branch">ACS release branch</label></th>
           <td><input id="config-branch" name="branch" required value="{{.ConfigForm.Get "branch"}}" placeholder="release-5.0"></td></tr>
-        <tr><th scope="row"><label for="config-pinning_pr">Pinning PR number (optional)</label></th>
-          <td><input id="config-pinning_pr" name="pinning_pr" inputmode="numeric" pattern="[0-9]+" placeholder="12345" value="{{.ConfigForm.Get "pinning_pr"}}"></td></tr>
-        <tr><th scope="row"><label for="config-detect_pinning_pr">Detect pinning PR even when a number is supplied</label></th>
-          <td><input id="config-detect_pinning_pr" type="checkbox" name="detect_pinning_pr" value="true" {{if .ConfigForm.Get "detect_pinning_pr"}}checked{{end}}></td></tr>
       </tbody>
       {{range $name := (slice "fact" "collector" "scanner")}}
       {{$source := index $.ConfiguredSources $name}}

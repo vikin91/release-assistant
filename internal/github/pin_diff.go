@@ -1,33 +1,12 @@
 package github
 
 import (
-	"context"
-	"fmt"
 	"strings"
 
-	"release-assistant/internal/app"
 	"release-assistant/internal/release"
 )
 
 type pinPRDiff string
-
-// ReadPinningDiffs refreshes the release head and open PR list before dispatch.
-func (c *Client) ReadPinningDiffs(ctx context.Context, req release.PinningRequest, previous map[int]release.PinFileMatch) (release.PinDiscovery, error) {
-	source := release.Source{Repo: req.Repo, Branch: req.Branch}
-	prs, err := c.listOpenPRs(ctx, source)
-	discovery := c.discoverPinFiles(ctx, app.DiscoveryRequest{
-		Source: source, Version: req.Version, ComparePinDiffs: true, PreviousPinFiles: previous,
-	}, prs, err, req.Head)
-	var branch branchResponse
-	endpoint := repoPath(source.Repo) + "/branches/" + segment(source.Branch)
-	if err := c.get(ctx, endpoint, &branch); err != nil {
-		return release.PinDiscovery{}, fmt.Errorf("could not recheck the StackRox release branch: %w", err)
-	}
-	if branch.Commit.SHA != req.Head {
-		return release.PinDiscovery{}, fmt.Errorf("the StackRox release branch changed; review the updated pins")
-	}
-	return discovery, nil
-}
 
 func exactPinDiff(raw string, paths map[string]bool) string {
 	if !strings.HasPrefix(raw, "diff --git ") {
