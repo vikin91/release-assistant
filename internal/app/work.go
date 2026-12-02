@@ -14,6 +14,7 @@ type sourceWork struct {
 	tag, alternateTag string
 	scheduled         bool
 	prListRefresh     bool
+	pinningSearch     func([]release.PinningPRMatch, error)
 }
 
 func (s *Session) rcReady() bool {

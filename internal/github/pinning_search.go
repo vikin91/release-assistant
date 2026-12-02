@@ -5,26 +5,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"release-assistant/internal/release"
 )
 
-// FindPinningPRs looks for version-file changes in open PRs targeting the source branch.
-func (c *Client) FindPinningPRs(ctx context.Context, source release.Source, version string) ([]release.PinningPRMatch, error) {
-	cycle := &discoveryCycle{reads: map[string]cachedRead{}, limit: maxDiscoveryRequests, remaining: maxDiscoveryRequests}
-	ctx = context.WithValue(ctx, discoveryCycleKey{}, cycle)
-	prs, err := c.listOpenPRs(ctx, source)
+func (c *Client) searchPinningPRs(ctx context.Context, cycle *discoveryCycle, source release.Source, version string, prs []prResponse, observed []release.PR) ([]release.PinningPRMatch, error) {
 	var issues []error
-	if err != nil {
-		issues = append(issues, err)
-	}
 	paths := release.PinPaths(version)
 	var matches []release.PinningPRMatch
 	for _, pr := range prs {
 		if ctx.Err() != nil || cycle.budgetErr != nil || cycle.rateErr != nil {
 			break
 		}
-		match, found, err := c.findPinningPR(ctx, source, version, paths, pr)
+		var row *release.PR
+		if i := slices.IndexFunc(observed, func(row release.PR) bool { return row.Target.PR == pr.Number }); i >= 0 {
+			row = &observed[i]
+		}
+		match, found, err := c.findPinningPR(ctx, source, version, paths, pr, row)
 		if found {
 			matches = append(matches, match)
 		}
@@ -32,10 +30,13 @@ func (c *Client) FindPinningPRs(ctx context.Context, source release.Source, vers
 			issues = append(issues, fmt.Errorf("PR #%d: %w", pr.Number, err))
 		}
 	}
-	return matches, errors.Join(append(issues, ctx.Err())...)
+	if len(issues) == 0 {
+		return matches, errors.Join(ctx.Err(), cycle.budgetErr, cycle.rateErr)
+	}
+	return matches, errors.Join(issues...)
 }
 
-func (c *Client) findPinningPR(ctx context.Context, source release.Source, version string, paths map[string]string, pr prResponse) (release.PinningPRMatch, bool, error) {
+func (c *Client) findPinningPR(ctx context.Context, source release.Source, version string, paths map[string]string, pr prResponse, row *release.PR) (release.PinningPRMatch, bool, error) {
 	endpoint := fmt.Sprintf("%s/pulls/%d", repoPath(source.Repo), pr.Number)
 	match := release.PinningPRMatch{Number: pr.Number, Title: pr.Title}
 	files := 0
@@ -62,6 +63,9 @@ func (c *Client) findPinningPR(ctx context.Context, source release.Source, versi
 	var current prResponse
 	if err := c.get(ctx, endpoint, &current); err != nil {
 		return match, changesPins, err
+	}
+	if row != nil && current.Number == pr.Number && current.Head.SHA != "" {
+		*row = convertPR(source.Repo, current)
 	}
 	if current.Number != pr.Number || current.State != "open" || current.Head.SHA == "" ||
 		current.Head != pr.Head || current.Base != pr.Base || current.Base.Ref != source.Branch {

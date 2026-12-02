@@ -110,6 +110,9 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 		if r.Reads(app.ReadPins) {
 			repository.Pins = f.pins(repository.Head, r.Version)
 		}
+		if r.PinningSearch != nil {
+			r.PinningSearch(f.pinningMatches(update, r.Version), nil)
+		}
 		return repository, nil
 	}
 	version := "3.26.5"
@@ -475,19 +478,9 @@ func (f *browserFixture) OpenPinningPR(_ context.Context, _ release.PinningReque
 	return 303, nil
 }
 
-func (f *browserFixture) FindPinningPRs(ctx context.Context, source release.Source, version string) ([]release.PinningPRMatch, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-time.After(3 * time.Second):
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.failGitHub {
-		return nil, fmt.Errorf("fixture GitHub reads are unavailable")
-	}
-	if f.step >= 3 || source != (release.Config{Branch: source.Branch}).ACS() {
-		return nil, nil
+func (f *browserFixture) pinningMatches(pr release.PR, version string) []release.PinningPRMatch {
+	if pr.State != "open" {
+		return nil
 	}
 	pins := f.pins("pin-head", version)
 	pins.Versions["collector"], pins.Contents["collector"] = "3.26.5", "3.26.5\n"
@@ -495,7 +488,7 @@ func (f *browserFixture) FindPinningPRs(ctx context.Context, source release.Sour
 		pins.Versions["fact"], pins.Contents["fact"] = "0.4.7", "0.4.7\n"
 	}
 	return []release.PinningPRMatch{{
-		Number: 202, Title: "Fixture: update component version files",
-		Head: "pin-head", HeadRepo: "stackrox/stackrox", HeadRef: "fixture/update-pins", Pins: pins,
-	}}, nil
+		Number: pr.Target.PR, Title: pr.Title,
+		Head: pr.SHA, HeadRepo: pr.Target.Repo, HeadRef: "fixture/update-pins", Pins: pins,
+	}}
 }

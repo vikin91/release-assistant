@@ -32,6 +32,8 @@ type (
 		Progress func(release.Repository)
 		// CandidateProgress publishes verified ancestry before post-RC PR and pin reads finish.
 		CandidateProgress func(head string, candidate release.Candidate)
+		// PinningSearch receives the on-demand search result from the same open PR inventory.
+		PinningSearch func([]release.PinningPRMatch, error)
 	}
 	// Discoverer returns partial observations alongside errors safe for diagnostic display.
 	Discoverer interface {

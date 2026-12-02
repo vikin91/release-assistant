@@ -1,9 +1,15 @@
 {{define "acs-pinning"}}
   <details class="panel" id="pinning-details" open><summary class="section-summary">ACS pinning details</summary>
     {{$pins := .Snapshot.Assessment.Pins}}
-    <p><span class="pill {{truth $pins.BranchStatus}}">{{if eq (truth $pins.BranchStatus) "yes"}}✓ Complete{{else if eq (truth $pins.BranchStatus) "no"}}Versions differ{{else}}Unverified{{end}}</span> {{$pins.BranchSummary}}</p>
-    {{if $pins.BranchProblems}}<ol class="pin-problems">{{range $pins.BranchProblems}}<li>{{.}}</li>{{end}}</ol>{{end}}
-    {{if eq (truth $pins.BranchStatus) "no"}}<p><a href="{{profilePage .ProfileID "create-pinning-pr"}}">Review changes and create a pinning PR</a></p>{{end}}
+    {{$match := .Snapshot.PinningPRSearch.MatchingPR}}
+    {{if and $match (eq (truth $pins.BranchStatus) "no")}}
+      <p><span class="pill scan-in-progress">In progress</span>
+        <a aria-describedby="new-tab-description" href="https://github.com/{{.Snapshot.Config.ACS.Repo}}/pull/{{$match}}" target="_blank" rel="noreferrer">PR #{{$match}}</a> already has the selected component versions. Waiting for the ACS release branch pins to match.</p>
+    {{else}}
+      <p><span class="pill {{truth $pins.BranchStatus}}">{{if eq (truth $pins.BranchStatus) "yes"}}✓ Complete{{else if eq (truth $pins.BranchStatus) "no"}}Versions differ{{else}}Unverified{{end}}</span> {{$pins.BranchSummary}}</p>
+      {{if $pins.BranchProblems}}<ol class="pin-problems">{{range $pins.BranchProblems}}<li>{{.}}</li>{{end}}</ol>{{end}}
+      {{if eq (truth $pins.BranchStatus) "no"}}<p><a href="{{profilePage .ProfileID "create-pinning-pr"}}">Review changes and create a pinning PR</a></p>{{end}}
+    {{end}}
     {{with .ACS}}
       {{template "historical-evidence" .Pins.Evidence}}
       <table class="pin-comparison" aria-label="Component version comparison">

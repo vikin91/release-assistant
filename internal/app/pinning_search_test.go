@@ -21,16 +21,22 @@ type pinningSearchFixture struct {
 	empty   bool
 }
 
-func (f *pinningSearchFixture) FindPinningPRs(_ context.Context, source release.Source, version string) ([]release.PinningPRMatch, error) {
-	f.source, f.version = source, version
+func (f *pinningSearchFixture) Discover(ctx context.Context, req DiscoveryRequest) (release.Repository, error) {
+	repo, err := f.fixture.Discover(ctx, req)
+	if req.PinningSearch == nil {
+		return repo, err
+	}
+	f.source, f.version = req.Source, req.Version
 	f.calls++
 	if f.empty {
-		return nil, f.err
+		req.PinningSearch(nil, f.err)
+		return repo, err
 	}
-	return []release.PinningPRMatch{{
+	req.PinningSearch([]release.PinningPRMatch{{
 		Number: 42, Title: "Update versions", Head: "pr-head", HeadRepo: "example/stackrox", HeadRef: "update-pins",
 		Pins: release.Pins{Head: "pr-head", Contents: map[string]string{"fact": "0.3.76\r\n", "collector": "v3.25.8\n"}, Evidence: observed()},
-	}}, f.err
+	}}, f.err)
+	return repo, err
 }
 
 func TestPinningPRSearchLogsStartAndOutcome(t *testing.T) {
@@ -75,12 +81,24 @@ func TestPinningPRSearchPreviewsDifferenceFromPRHead(t *testing.T) {
 	if x := s.Snapshot(); f.calls != 0 || !x.PinningPRSearch.Available || x.WritesEnabled {
 		t.Fatal("search should be available on demand in read-only mode")
 	}
+	branch := fixture.repos["acs"]
+	branch.Head, branch.Pins.Head = "updated-branch", "updated-branch"
+	branch.Pins.Versions = map[string]string{"fact": "0.3.75", "collector": "v3.25.8"}
+	branch.PRs = []release.PR{{
+		Target: release.Target{Repo: cfg.ACS().Repo, PR: 42}, SHA: "pr-head", State: "open",
+		Base: cfg.Branch, Evidence: observed(),
+	}}
+	fixture.repos["acs"] = branch
 	apply(t, s, Action{Kind: "find-pinning-pr"})
 	x := s.Snapshot()
 	result := x.PinningPRSearch
 	if f.calls != 1 || f.source != cfg.ACS() || f.version != cfg.Version || !result.Checked || result.Problem != f.err.Error() ||
 		len(result.Updates) != 1 || len(x.Choices.PRs) != 0 {
 		t.Fatalf("search altered ordinary PR choices or lost evidence: %+v", result)
+	}
+	if s.repos["acs"].Head != branch.Head || len(s.repos["acs"].PRs) != 1 ||
+		x.Assessment.Pins.BranchStatus != release.No || x.PinningPreview.Request.Head != branch.Head {
+		t.Fatal("search did not publish the ordinary ACS PR list and branch pins")
 	}
 	pr := result.Updates[0]
 	want := []release.PinChange{{Path: "FACT_VERSION", Before: "0.3.76\r\n", After: "0.3.77\r\n"}}
@@ -184,8 +202,7 @@ func TestPinningPRSearchMatchesOnlyVerifiedPRHead(t *testing.T) {
 			if tc.change != nil {
 				tc.change(&acs, &preview)
 			}
-			s := new(Session)
-			search := s.pinningPRSearch(Snapshot{Config: cfg, Repositories: []release.Repository{acs}, PinningPreview: preview},
+			search := pinningPRSearch(Snapshot{Config: cfg, Repositories: []release.Repository{acs}, PinningPreview: preview},
 				pinningSearch{checked: true, matches: []release.PinningPRMatch{match}})
 			if len(search.Updates) != 1 || search.Updates[0].MatchesSelection != tc.want {
 				t.Fatalf("got %+v, want matching selection = %t", search.Updates, tc.want)

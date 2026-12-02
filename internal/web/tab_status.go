@@ -96,7 +96,7 @@ func (s *tabStatus) add(state tabState, reason string) {
 func (p pageModel) workflowStatuses() map[string]tabStatus {
 	componentPRs := p.prStatus("")
 	acsPRs := p.prStatus("acs")
-	pins := p.branchPinStatus()
+	pins := p.pinningPRStatus()
 	acsPRs.add(pins.State, pins.Reason)
 	if acsPRs.State == tabComplete {
 		acsPRs.Reason = "All PR decisions are made, included PRs are merged, and the ACS branch pins match."
@@ -104,7 +104,7 @@ func (p pageModel) workflowStatuses() map[string]tabStatus {
 	statuses := map[string]tabStatus{
 		"component-prs":      componentPRs,
 		"component-releases": p.componentReleaseStatus(componentPRs.State == tabComplete),
-		"create-pinning-pr":  p.pinningPRStatus(pins),
+		"create-pinning-pr":  pins,
 		"acs-prs":            acsPRs,
 		"acs-rcs":            p.rcStatus(),
 		"rc-vulnerabilities": p.vulnerabilityStatus(),
@@ -314,13 +314,10 @@ func (p pageModel) branchPinStatus() tabStatus {
 	}
 }
 
-func (p pageModel) pinningPRStatus(branchPins tabStatus) tabStatus {
-	if branchPins.State == tabActionNeeded {
-		for _, pr := range p.Snapshot.PinningPRSearch.Updates {
-			if pr.MatchesSelection {
-				return tabStatus{State: tabInProgress, Reason: fmt.Sprintf("PR #%d already has the selected component versions. Waiting for the ACS branch pins to match.", pr.Number)}
-			}
-		}
+func (p pageModel) pinningPRStatus() tabStatus {
+	branchPins := p.branchPinStatus()
+	if number := p.Snapshot.PinningPRSearch.MatchingPR(); branchPins.State == tabActionNeeded && number != 0 {
+		return tabStatus{State: tabInProgress, Reason: fmt.Sprintf("PR #%d already has the selected component versions. Waiting for the ACS branch pins to match.", number)}
 	}
 	return branchPins
 }

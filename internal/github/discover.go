@@ -229,9 +229,11 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 	}
 
 	var prs []prResponse
+	var openPRs []prResponse
 	var prErr error
 	if req.Reads(app.ReadPRs) {
 		prs, prErr = c.listOpenPRs(ctx, source)
+		openPRs = prs
 		result.PRListEvidence = release.Evidence{At: time.Now(), Known: prErr == nil}
 		if prErr != nil {
 			result.PRListEvidence.Error = requestProblem(prErr)
@@ -331,6 +333,10 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 		result.Evidence.Known = false
 	}
 	result, err := finishDiscovery(result, issues, cycle)
+	if req.PinningSearch != nil {
+		matches, searchErr := c.searchPinningPRs(ctx, cycle, source, req.Version, openPRs, result.PRs)
+		req.PinningSearch(matches, errors.Join(prErr, searchErr))
+	}
 	if readRC {
 		if req.CandidateProgress == nil {
 			rc, acsTags, rcErr = c.readCandidate(ctx, req, result.Head)

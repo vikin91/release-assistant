@@ -41,8 +41,12 @@ func (s *Session) runPRListRefresh(ctx context.Context, generation, revision uin
 	defer cancel()
 	ctx = konflux.WithReadCycle(githubread.WithWork(ctx, source.Repo, "On-demand PR list refresh"))
 	discoveryCtx := githubread.WithPriority(ctx, githubread.PRs, source.Repo)
+	scope := ReadPRs | ReadTargets | ReadChecks
+	if source.Name == "acs" {
+		scope |= ReadPins
+	}
 	err := s.refresh(discoveryCtx, generation, source, true, sourceWork{
-		revision: revision, scope: ReadPRs | ReadTargets | ReadChecks, prListRefresh: true,
+		revision: revision, scope: scope, prListRefresh: true,
 	})
 	s.mu.Lock()
 	prs := s.repos[source.Name].PRs

@@ -138,6 +138,7 @@ type (
 		activeProfile          string
 		generation             uint64
 		workRevision           uint64
+		acsDiscoveryMu         sync.Mutex
 		pollChanged            chan struct{}
 		ciRetryJobs            map[release.Target]scheduledPRRetry
 		ciRunning              scheduledPRRetry
@@ -808,7 +809,7 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	})
 	x.Assessment = release.Assess(release.Input{Config: c, Choices: choices, Repositories: x.Repositories, Inventory: x.Inventory})
 	x.PinningPreview = pinningPreview(x, s.dispatcher.PinningAvailable(), work.creatingPinningPR)
-	x.PinningPRSearch = s.pinningPRSearch(x, work.pinningSearch)
+	x.PinningPRSearch = pinningPRSearch(x, work.pinningSearch)
 	if work.createdPinningPR.Number != 0 {
 		x.CreatedPinningPR = work.createdPinningPR
 	}
@@ -914,6 +915,13 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 		cancel()
 		imageReads.Wait()
 	}()
+	if discover && source.Name == "acs" {
+		s.acsDiscoveryMu.Lock()
+		defer s.acsDiscoveryMu.Unlock()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+	}
 	s.mu.Lock()
 	if generation != s.generation || (scoped && work.revision != s.workRevision) {
 		s.mu.Unlock()
@@ -922,7 +930,10 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 	c := s.config
 	ctx = s.dispatcher.WithScope(apilog.WithRelease(ctx, c.Version))
 	earlyComponentImages := work.images && !s.rcReady()
-	request := DiscoveryRequest{Source: source, ConfirmedTag: s.choices.Tags[source.Name], Version: c.Version, Scope: work.scope, PRListRefresh: work.prListRefresh}
+	request := DiscoveryRequest{
+		Source: source, ConfirmedTag: s.choices.Tags[source.Name], Version: c.Version,
+		Scope: work.scope, PRListRefresh: work.prListRefresh,
+	}
 	initial := discover && request.Reads(ReadPRs) && !s.initiallyLoaded[source.Name]
 	if request.Reads(ReadPRs) {
 		for _, p := range s.repos[source.Name].PRs {
@@ -986,6 +997,13 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 	}
 	var errs []error
 	if discover {
+		var matches []release.PinningPRMatch
+		var searchErr error
+		if work.pinningSearch != nil {
+			request.PinningSearch = func(found []release.PinningPRMatch, err error) {
+				matches, searchErr = found, err
+			}
+		}
 		r, err := s.discovery.Discover(ctx, request)
 		if scoped {
 			switch {
@@ -1219,6 +1237,9 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			}
 		}
 		s.revalidateRCPlan()
+		if work.pinningSearch != nil {
+			work.pinningSearch(matches, searchErr)
+		}
 		if old.Head != r.Head || old.Evidence.Fresh() != r.Evidence.Fresh() {
 			message := ""
 			if !initial && old.Head != r.Head && r.Head != "" {

@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"release-assistant/internal/app"
 	"release-assistant/internal/release"
 )
 
@@ -55,5 +56,22 @@ func TestPinningDetails(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPinningDetailsShowsOpenMatchAndActualBranchPins(t *testing.T) {
+	s := workflowStatusSnapshot()
+	s.Repositories[len(s.Config.Components)].Pins.Versions["fact"] = "0.3.12"
+	s.PinningPRSearch = app.PinningPRSearch{Checked: true, Updates: []app.PinningPRUpdate{{Number: 42, MatchesSelection: true}}}
+	assessWorkflow(&s)
+	body := newBrowser(t, &fakeApplication{snapshot: s}).getBody(t)
+	panel := between(t, body, `id="pinning-details"`, "</table>")
+	for _, want := range []string{"In progress", "https://github.com/stackrox/stackrox/pull/42", "Waiting for the ACS release branch pins to match.", "<code>0.3.12</code>", "Differs"} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("pinning details missing %q in %s", want, panel)
+		}
+	}
+	if strings.Contains(panel, "Review changes and create") || strings.Contains(panel, "✓ Complete") {
+		t.Fatalf("conflicting pinning instructions in %s", panel)
 	}
 }

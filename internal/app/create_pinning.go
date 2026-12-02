@@ -151,6 +151,9 @@ func (s *Session) createPinningPR(ctx context.Context, a Action) error {
 	work.creatingPinningPR = false
 	if receipt.Number > 0 && sameDashboardConfig(work.config, cfg) {
 		work.createdPinningPR = receipt
+		if s.releaseWork == work {
+			_ = s.requestPRListRefresh("acs")
+		}
 	}
 	s.drain()
 	s.mu.Unlock()

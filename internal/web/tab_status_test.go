@@ -286,14 +286,19 @@ func TestCreatePinningPRStatus(t *testing.T) {
 	}
 }
 
-func TestMatchingOpenPinningPROnlyAffectsCreatePinningPRStatus(t *testing.T) {
+func TestMatchingOpenPinningPRUpdatesBothPinningStatuses(t *testing.T) {
 	s := workflowStatusSnapshot()
 	acs := &s.Repositories[len(s.Config.Components)]
 	acs.Pins.Versions["fact"] = "3.25.0"
 	s.PinningPRSearch = app.PinningPRSearch{Checked: true, Updates: []app.PinningPRUpdate{{Number: 42, MatchesSelection: true}}}
 
 	assertTabStatus(t, s, "create-pinning-pr", tabInProgress, "PR #42 already has the selected component versions.")
-	assertTabStatus(t, s, "acs-prs", tabActionNeeded, "branch pins differ")
+	assertTabStatus(t, s, "acs-prs", tabInProgress, "PR #42 already has the selected component versions.")
+
+	acs.PRs = []release.PR{{
+		Target: release.Target{Repo: acs.Source.Repo, PR: 42}, Base: acs.Source.Branch, State: "open", Evidence: acs.Evidence,
+	}}
+	assertTabStatus(t, s, "acs-prs", tabActionNeeded, "Decide whether to include 1 PR.")
 
 	s.PinningPRSearch.Updates[0].MatchesSelection = false
 	assertTabStatus(t, s, "create-pinning-pr", tabActionNeeded, "branch pins differ")

@@ -14,15 +14,12 @@ import (
 )
 
 type (
-	pinningPRFinder interface {
-		FindPinningPRs(context.Context, release.Source, string) ([]release.PinningPRMatch, error)
-	}
 	pinningSearch struct {
 		running, checked bool
 		problem          string
 		matches          []release.PinningPRMatch
 	}
-	// PinningPRSearch is the transient search and preview shown on the creation screen.
+	// PinningPRSearch is the transient pinning search and preview for a release.
 	PinningPRSearch struct {
 		Available, Running, Checked bool
 		Problem                     string
@@ -39,14 +36,23 @@ type (
 	}
 )
 
+// MatchingPR is the first open search result verified to contain every selected version.
+func (s PinningPRSearch) MatchingPR() int {
+	for _, pr := range s.Updates {
+		if pr.MatchesSelection {
+			return pr.Number
+		}
+	}
+	return 0
+}
+
 func (s *Session) findPinningPRs(ctx context.Context, a Action) error {
-	finder, available := s.discovery.(pinningPRFinder)
 	s.mu.Lock()
-	if !available || s.config.Validate() != nil || a.Generation != s.generation || !s.targetsActiveProfile(a.ProfileID) {
+	if s.config.Validate() != nil || a.Generation != s.generation || !s.targetsActiveProfile(a.ProfileID) {
 		s.mu.Unlock()
 		return fmt.Errorf("pinning PR search is unavailable for this release")
 	}
-	work, cfg := s.releaseWork, s.config
+	work, cfg, revision := s.releaseWork, s.config, s.workRevision
 	if work.pinningSearch.running {
 		s.mu.Unlock()
 		return fmt.Errorf("a pinning PR search is already in progress")
@@ -59,9 +65,20 @@ func (s *Session) findPinningPRs(ctx context.Context, a Action) error {
 	s.mu.Unlock()
 
 	ctx = githubread.WithPriority(apilog.WithRelease(ctx, cfg.Version), githubread.PRs, source.Repo)
-	ctx, cancel := context.WithTimeout(githubread.WithWork(ctx, source.Repo, "Pinning PR search"), s.options.Timeout)
-	defer cancel()
-	matches, err := finder.FindPinningPRs(ctx, source, cfg.Version)
+	ctx = githubread.WithWork(ctx, source.Repo, "Pinning PR search")
+	var matches []release.PinningPRMatch
+	var searchErr error
+	published := false
+	refreshErr := s.refresh(ctx, a.Generation, source, true, sourceWork{
+		scope: ReadPRs | ReadTargets | ReadPins, revision: revision,
+		pinningSearch: func(found []release.PinningPRMatch, err error) {
+			matches, searchErr, published = found, err, true
+		},
+	})
+	err := cmp.Or(searchErr, refreshErr)
+	if !published && err == nil {
+		err = fmt.Errorf("the release changed during the search; try again")
+	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -91,10 +108,9 @@ func (s *Session) findPinningPRs(ctx context.Context, a Action) error {
 	return nil
 }
 
-func (s *Session) pinningPRSearch(x Snapshot, state pinningSearch) PinningPRSearch {
-	_, available := s.discovery.(pinningPRFinder)
+func pinningPRSearch(x Snapshot, state pinningSearch) PinningPRSearch {
 	result := PinningPRSearch{
-		Available: available && x.Monitoring && x.Config.Validate() == nil,
+		Available: x.Monitoring && x.Config.Validate() == nil,
 		Running:   state.running, Checked: state.checked, Problem: state.problem,
 	}
 	var acs release.Repository

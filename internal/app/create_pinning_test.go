@@ -177,9 +177,13 @@ func TestCreatePinningPR(t *testing.T) {
 			if _, err := s.dispatcher.CreatePinningPR(t.Context(), p.Request, func() bool { return true }); err == nil || len(f.writes) != 1 {
 				t.Fatal("unscoped dispatch admitted the writer")
 			}
-			if receipt := s.Snapshot().CreatedPinningPR; receipt.Number != 42 || receipt.URL != "https://github.com/stackrox/stackrox/pull/42" ||
-				len(s.Snapshot().Choices.PRs) != 0 {
+			x := s.Snapshot()
+			if receipt := x.CreatedPinningPR; receipt.Number != 42 || receipt.URL != "https://github.com/stackrox/stackrox/pull/42" ||
+				len(x.Choices.PRs) != 0 {
 				t.Fatalf("creation failed to acknowledge PR without including it: %+v", receipt)
+			}
+			if !x.PRListRefreshes["acs"].Pending || x.PinningPRSearch.Checked {
+				t.Fatal("creation should request an ordinary ACS refresh without starting a pinning search")
 			}
 			s.flushDashboards()
 			if !bytes.Equal(choices, readChoices()) {
