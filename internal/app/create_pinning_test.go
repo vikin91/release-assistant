@@ -36,9 +36,9 @@ func (f *createPinningFixture) OpenPinningPR(_ context.Context, req release.Pinn
 
 func TestCreatePinningPR(t *testing.T) {
 	for name, tc := range map[string]struct {
-		readOnly, scanner, noChange, stalePreview, stalePins, movedHead, changedFile, staleTag bool
-		wantBlock                                                                              string
-		writerFails                                                                            bool
+		readOnly, scanner, noChange, stalePreview, stalePins, failedPins, movedHead, changedFile, staleTag bool
+		wantBlock                                                                                          string
+		writerFails                                                                                        bool
 	}{
 		"opens a 5.0 PR before component images exist": {},
 		"opens a 4.11 PR with a scanner change":        {scanner: true},
@@ -46,7 +46,8 @@ func TestCreatePinningPR(t *testing.T) {
 		"blocks PRs without changes":                   {noChange: true, wantBlock: "already match"},
 		"blocks an unverified tag":                     {staleTag: true, wantBlock: "verified Fact tag"},
 		"rejects a stale preview":                      {stalePreview: true, wantBlock: "proposed pins changed"},
-		"blocks stale branch pins":                     {stalePins: true, wantBlock: "pins could not be verified"},
+		"waits for current branch pins":                {stalePins: true, wantBlock: "Loading version files from the ACS release branch…"},
+		"reports a failed branch pin read":             {failedPins: true, wantBlock: "Could not verify the current ACS branch pins."},
 		"rejects a moved release head at dispatch":     {movedHead: true, wantBlock: "branch pins changed"},
 		"rejects changed file contents at dispatch":    {changedFile: true, wantBlock: "reviewed contents of FACT_VERSION changed"},
 		"logs GitHub request ID at error level":        {writerFails: true},
@@ -113,6 +114,9 @@ func TestCreatePinningPR(t *testing.T) {
 			if tc.stalePins {
 				acs.Pins.Evidence.Historical = true
 			}
+			if tc.failedPins {
+				acs.Pins.Evidence.Error = "version file unavailable"
+			}
 			s.repos["acs"] = acs
 			for _, source := range cfg.Components {
 				evidence := observed()
@@ -121,7 +125,7 @@ func TestCreatePinningPR(t *testing.T) {
 					Tags: []release.Tag{{Name: s.choices.Tags[source.Name], SHA: "component-tag", Belongs: release.Yes, Evidence: evidence}}}
 			}
 			p := s.Snapshot().PinningPreview
-			if tc.readOnly || tc.noChange || tc.stalePins || tc.staleTag {
+			if tc.readOnly || tc.noChange || tc.stalePins || tc.failedPins || tc.staleTag {
 				if !strings.Contains(strings.Join(p.Reasons, " "), tc.wantBlock) {
 					t.Fatalf("blockers = %v", p.Reasons)
 				}

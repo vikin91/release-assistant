@@ -61,6 +61,18 @@ func TestFindPinningPRShowsManualUpdate(t *testing.T) {
 	}
 	body := b.getBody(t)
 	panel := activityPanel(t, body, "create-pinning-pr")
+	actions := between(t, panel, `id="pinning-pr-search"`, "</div>")
+	if !strings.Contains(actions, "Create pinning PR</button>") ||
+		!strings.Contains(actions, "Find existing pinning PR</button>") ||
+		len(renderedFormRE.FindAllString(actions, -1)) != 2 {
+		t.Fatal("creation and search must have separate forms in the same control row")
+	}
+	actionRow := strings.Index(panel, `id="pinning-pr-search"`)
+	manualUpdate := strings.Index(panel, `id="update-pinning-pr-42"`)
+	manualCreate := strings.Index(panel, `id="manual-pinning-heading"`)
+	if actionRow < 0 || manualUpdate <= actionRow || manualCreate <= manualUpdate {
+		t.Fatal("manual update steps must appear between the action row and the manual creation steps")
+	}
 	for _, want := range []string{
 		"Find existing pinning PR", `href="https://github.com/stackrox/stackrox/pull/42"`,
 		"#42 Component pins &lt;script&gt;", "Manual steps to update existing pinning PR #42",

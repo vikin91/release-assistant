@@ -57,7 +57,12 @@ func pinningPreview(x Snapshot, available, creating bool) PinningPreview {
 	p.Request.Head = acs.Head
 	pinsReady := acs.HasCurrentPins()
 	if !pinsReady {
-		p.Reasons = append(p.Reasons, "The current StackRox pins could not be verified.")
+		switch {
+		case acs.Pins.Evidence.Error != "" || (acs.Head == "" && acs.Evidence.Error != ""):
+			p.Reasons = append(p.Reasons, "Could not verify the current ACS branch pins.")
+		case x.Monitoring:
+			p.Reasons = append(p.Reasons, "Loading version files from the ACS release branch…")
+		}
 	}
 
 	paths := release.PinPaths(x.Config.Version)

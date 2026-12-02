@@ -4,14 +4,39 @@
     <h2 class="page-title">Create pinning PR</h2>
   </div>
   {{$search := .Snapshot.PinningPRSearch}}
-  <section class="panel" id="pinning-pr-search" aria-label="Find existing pinning PR">
-    <form method="post" action="{{profileAction .ProfileID}}">
-      <input type="hidden" name="kind" value="find-pinning-pr">
-      <input type="hidden" name="tab" value="create-pinning-pr">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
-      <button type="submit"{{if or (not $search.Available) $search.Running}} disabled{{end}}>Find existing pinning PR</button>
-    </form>
+  <section class="panel" aria-label="Proposed pin changes">
+    <p>Target <code>{{$preview.Request.Repo}}</code> · <code>{{$preview.Request.Branch}}</code></p>
+    <div class="component-image-table-scroll" role="region" aria-label="Component pins" tabindex="0">
+      <table>
+        <thead><tr><th scope="col">Component</th><th scope="col">Version file</th><th scope="col">Current pin</th><th scope="col">Selected tag</th></tr></thead>
+        <tbody>{{range $preview.Rows}}
+          <tr>
+            <th scope="row">{{.Name}}</th>
+            <td><code>{{.Path}}</code></td>
+            <td>{{if .Current}}<code>{{.Current}}</code>{{else}}Unavailable{{end}}</td>
+            <td>{{if .Tag}}<code>{{.Tag}}</code>{{else}}Select in <a href="{{profilePage $.ProfileID "component-releases"}}" data-open-section>Component releases</a>{{end}}</td>
+          </tr>
+        {{end}}</tbody>
+      </table>
+    </div>
+    <p class="muted">CI may need a rerun once the component images are available.</p>
+    <div class="control-row" id="pinning-pr-search">
+      <form method="post" action="{{profileAction .ProfileID}}">
+        <input type="hidden" name="kind" value="create-pinning-pr">
+        <input type="hidden" name="tab" value="create-pinning-pr">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
+        <input type="hidden" name="id" value="{{$preview.ID}}">
+        <button type="submit" class="button-primary" aria-describedby="pinning-submit-help pinning-token-help{{if $preview.Reasons}} pinning-blockers{{end}}"{{if or (not $preview.ID) $preview.Reasons}} disabled{{end}}>Create pinning PR</button>
+      </form>
+      <form method="post" action="{{profileAction .ProfileID}}">
+        <input type="hidden" name="kind" value="find-pinning-pr">
+        <input type="hidden" name="tab" value="create-pinning-pr">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
+        <button type="submit"{{if or (not $search.Available) $search.Running}} disabled{{end}}>Find existing pinning PR</button>
+      </form>
+    </div>
     {{if $search.Running}}<p role="status">Searching open PRs for version-file changes…</p>
     {{else if $search.Checked}}
       {{with $search.Problem}}<p role="status" class="error-text">Search incomplete. {{.}}</p>{{end}}
@@ -26,6 +51,17 @@
     {{else if not .Snapshot.Monitoring}}
       <p class="muted">Activate this release to search for open PRs.</p>
     {{end}}
+    <p class="muted" id="pinning-submit-help">Release Assistant uses your local <code>gh</code> CLI to open a PR ready for review under your signed-in GitHub account.</p>
+    <p class="muted" id="pinning-token-help">The GitHub account needs push access to <code>{{$preview.Request.Repo}}</code>. For a fine-grained token, grant <strong>Contents: write</strong> and <strong>Pull requests: write</strong> on that repository. For a classic token, use the <code>repo</code> scope.</p>
+    {{if $preview.Reasons}}
+      <div id="pinning-blockers">
+        <h3>Why creation is disabled</h3>
+        <ol>{{range $preview.Reasons}}<li>{{.}}</li>{{end}}</ol>
+      </div>
+    {{end}}
+    {{with .Snapshot.CreatedPinningPR}}{{if .Number}}
+      <p class="notice" role="status">Created <a href="{{url .URL}}" target="_blank" rel="noreferrer">PR #{{.Number}}</a></p>
+    {{end}}{{end}}
   </section>
   {{range $update := $search.Updates}}
     <section class="panel" id="update-pinning-pr-{{.Number}}" aria-labelledby="update-pinning-pr-heading-{{.Number}}">
@@ -46,42 +82,6 @@
       {{else}}<p>{{or .Problem "The PR’s source branch could not be verified."}}</p>{{end}}
     </section>
   {{end}}
-  <section class="panel" aria-label="Proposed pin changes">
-    <p>Target <code>{{$preview.Request.Repo}}</code> · <code>{{$preview.Request.Branch}}</code></p>
-    <div class="component-image-table-scroll" role="region" aria-label="Component pins" tabindex="0">
-      <table>
-        <thead><tr><th scope="col">Component</th><th scope="col">Version file</th><th scope="col">Current pin</th><th scope="col">Selected tag</th></tr></thead>
-        <tbody>{{range $preview.Rows}}
-          <tr>
-            <th scope="row">{{.Name}}</th>
-            <td><code>{{.Path}}</code></td>
-            <td>{{if .Current}}<code>{{.Current}}</code>{{else}}Unavailable{{end}}</td>
-            <td>{{if .Tag}}<code>{{.Tag}}</code>{{else}}Select in <a href="{{profilePage $.ProfileID "component-releases"}}" data-open-section>Component releases</a>{{end}}</td>
-          </tr>
-        {{end}}</tbody>
-      </table>
-    </div>
-    <p class="muted">CI may need a rerun once the component images are available.</p>
-    <form method="post" action="{{profileAction .ProfileID}}">
-      <input type="hidden" name="kind" value="create-pinning-pr">
-      <input type="hidden" name="tab" value="create-pinning-pr">
-      <input type="hidden" name="csrf" value="{{.CSRF}}">
-      <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
-      <input type="hidden" name="id" value="{{$preview.ID}}">
-      <button type="submit" class="button-primary" aria-describedby="pinning-submit-help pinning-token-help{{if $preview.Reasons}} pinning-blockers{{end}}"{{if or (not $preview.ID) $preview.Reasons}} disabled{{end}}>Create pinning PR</button>
-      <p class="muted" id="pinning-submit-help">Release Assistant uses your local <code>gh</code> CLI to open a PR ready for review under your signed-in GitHub account.</p>
-      <p class="muted" id="pinning-token-help">The GitHub account needs push access to <code>{{$preview.Request.Repo}}</code>. For a fine-grained token, grant <strong>Contents: write</strong> and <strong>Pull requests: write</strong> on that repository. For a classic token, use the <code>repo</code> scope.</p>
-    </form>
-    {{if $preview.Reasons}}
-      <div id="pinning-blockers">
-        <h3>Why creation is disabled</h3>
-        <ol>{{range $preview.Reasons}}<li>{{.}}</li>{{end}}</ol>
-      </div>
-    {{end}}
-    {{with .Snapshot.CreatedPinningPR}}{{if .Number}}
-      <p class="notice" role="status">Created <a href="{{url .URL}}" target="_blank" rel="noreferrer">PR #{{.Number}}</a></p>
-    {{end}}{{end}}
-  </section>
   <section class="panel" aria-labelledby="manual-pinning-heading">
     <h3 id="manual-pinning-heading">Manual steps to create a pinning PR</h3>
     {{with manualPinningCommand $preview.Request}}
