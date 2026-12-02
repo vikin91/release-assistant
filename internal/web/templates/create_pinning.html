@@ -73,7 +73,7 @@
             <th scope="row"><code>{{.Path}}</code></th><td><code>{{trimSpace .Before}}</code></td><td><code>{{trimSpace .After}}</code></td>
           </tr>{{end}}</tbody>
         </table>
-        <p class="muted">Run from a clean StackRox checkout with <code>gh</code> configured and push access to the PR’s source branch. The command checks the PR head, creates a commit in a detached checkout, and pushes it to the PR’s source branch.</p>
+        <p class="muted">Run in a shell with <code>cdrox</code> configured and start from a clean checkout. {{if eq $update.HeadRepo $update.Request.Repo}}Set <code>origin</code> to <code>{{$update.Request.Repo}}</code>. {{end}}If the branch head has moved, run <strong>Find existing pinning PR</strong> again.</p>
         <div class="copyable-text rerun-command">
           <pre><code>{{.}}</code></pre>
           <button type="button" data-copy-text>Copy update command</button>

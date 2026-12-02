@@ -88,12 +88,12 @@ func TestFindPinningPRShowsManualUpdate(t *testing.T) {
 
 	command := manualPinningUpdateCommand(pr)
 	for _, want := range []string{
-		"gh api --hostname github.com 'repos/stackrox/stackrox/pulls/42'",
-		"'open release-5.0 example/stackrox dev/pins reviewed-pr-head'",
-		"git fetch 'https://github.com/example/stackrox.git' 'refs/heads/dev/pins'",
-		"test \"$(git rev-parse FETCH_HEAD)\" = 'reviewed-pr-head'",
-		"git commit -m '" + pr.Request.Title() + "' -- 'FACT_VERSION'",
-		"check_pr\n  git push 'https://github.com/example/stackrox.git' 'HEAD:refs/heads/dev/pins'",
+		"cdrox &&\nbranch='dev/pins' &&\n",
+		"git fetch 'https://github.com/example/stackrox.git' \"refs/heads/$branch\" &&\n",
+		"test \"$(git rev-parse FETCH_HEAD)\" = 'reviewed-pr-head' &&\ngit switch --detach FETCH_HEAD &&\n",
+		"printf '%s\\n' '0.3.77' > 'FACT_VERSION' &&\n",
+		"git commit -m '" + pr.Request.Title() + "' -- 'FACT_VERSION' &&\n",
+		"git push 'https://github.com/example/stackrox.git' \"HEAD:refs/heads/$branch\"",
 	} {
 		if !strings.Contains(command, want) {
 			t.Errorf("manual update missing %q", want)
@@ -103,6 +103,12 @@ func TestFindPinningPRShowsManualUpdate(t *testing.T) {
 	check.Stdin = strings.NewReader(command)
 	if output, err := check.CombinedOutput(); err != nil {
 		t.Fatalf("invalid shell syntax: %v\n%s", err, output)
+	}
+	pr.HeadRepo = pr.Request.Repo
+	sameRepo := manualPinningUpdateCommand(pr)
+	if !strings.Contains(sameRepo, "git fetch origin ") || !strings.Contains(sameRepo, "git push origin ") ||
+		strings.Contains(sameRepo, "gh api") {
+		t.Fatalf("same-repo update must use origin and a single fetched-head check: %s", sameRepo)
 	}
 }
 

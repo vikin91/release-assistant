@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	"release-assistant/internal/apilog"
 	"release-assistant/internal/githubread"
@@ -47,9 +48,12 @@ func (s *Session) findPinningPRs(ctx context.Context, a Action) error {
 		return fmt.Errorf("a pinning PR search is already in progress")
 	}
 	work.pinningSearch = pinningSearch{running: true}
+	source := cfg.ACS()
+	target := release.Target{Repo: source.Repo}
+	start := fmt.Sprintf("Searching for open pinning PRs on %s.", consoleBranch(source))
+	s.record(target, "", "pinning-search-start", "", start, "user")
 	s.mu.Unlock()
 
-	source := cfg.ACS()
 	ctx = githubread.WithPriority(apilog.WithRelease(ctx, cfg.Version), githubread.PRs, source.Repo)
 	ctx, cancel := context.WithTimeout(githubread.WithWork(ctx, source.Repo, "Pinning PR search"), s.options.Timeout)
 	defer cancel()
@@ -57,14 +61,28 @@ func (s *Session) findPinningPRs(ctx context.Context, a Action) error {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	result := Record{At: time.Now(), Release: cfg.Version, Target: target, Decision: "pinning-search-complete", Origin: "system"}
+	if s.log != nil {
+		defer func() { s.log.Append(result) }()
+	}
 	work.pinningSearch.running = false
 	if s.releaseWork != work || a.Generation != s.generation {
+		result.Result = fmt.Sprintf("Discarded the pinning PR search for %s because the active release changed.", consoleBranch(source))
 		return fmt.Errorf("the active release changed during the search")
 	}
 	work.pinningSearch.checked = true
 	work.pinningSearch.matches = matches
+	found := counted(len(matches), "matching PR")
+	if len(matches) == 1 {
+		found += fmt.Sprintf(" (#%d)", matches[0].Number)
+	}
 	if err != nil {
 		work.pinningSearch.problem = err.Error()
+		cause, _, _ := strings.Cut(err.Error(), "\n")
+		result.Decision = "pinning-search-error"
+		result.Result = fmt.Sprintf("Pinning PR search incomplete on %s. Found %s. %s", consoleBranch(source), found, cause)
+	} else {
+		result.Result = fmt.Sprintf("Found %s on %s.", found, consoleBranch(source))
 	}
 	return nil
 }

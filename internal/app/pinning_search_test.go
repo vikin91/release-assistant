@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"release-assistant/internal/dispatch"
@@ -16,15 +17,52 @@ type pinningSearchFixture struct {
 	version string
 	calls   int
 	err     error
+	empty   bool
 }
 
 func (f *pinningSearchFixture) FindPinningPRs(_ context.Context, source release.Source, version string) ([]release.PinningPRMatch, error) {
 	f.source, f.version = source, version
 	f.calls++
+	if f.empty {
+		return nil, f.err
+	}
 	return []release.PinningPRMatch{{
 		Number: 42, Title: "Update versions", Head: "pr-head", HeadRepo: "example/stackrox", HeadRef: "update-pins",
 		Pins: release.Pins{Head: "pr-head", Contents: map[string]string{"fact": "0.3.76\r\n", "collector": "v3.25.8\n"}, Evidence: observed()},
 	}}, f.err
+}
+
+func TestPinningPRSearchLogsStartAndOutcome(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cause       error
+		empty       bool
+		want, level string
+	}{
+		"match":      {want: "Found 1 matching PR (#42)", level: "Info"},
+		"no matches": {empty: true, want: "Found 0 matching PRs", level: "Info"},
+		"incomplete": {cause: errors.New("first read failed\nsecond read failed"), want: "Found 1 matching PR (#42). first read failed", level: "Error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, fixture, cfg := branchPinFixture(t, false)
+			s.discovery = &pinningSearchFixture{fixture: fixture, empty: tc.empty, err: tc.cause}
+			apply(t, s, Action{Kind: "find-pinning-pr"})
+			searchRecords := slices.DeleteFunc(s.Snapshot().LogEntries, func(r Record) bool {
+				return !strings.HasPrefix(r.Decision, "pinning-search-")
+			})
+			if len(searchRecords) != 2 {
+				t.Fatalf("got %d search entries, want start and outcome", len(searchRecords))
+			}
+			start, end := searchRecords[0], searchRecords[1]
+			if start.Origin != "user" || start.Level() != "Info" || !strings.Contains(start.Message(), "Searching for open pinning PRs") ||
+				start.Release != cfg.Version || !strings.Contains(start.Message(), cfg.Branch) {
+				t.Errorf("unexpected start entry %+v", start)
+			}
+			if end.Origin != "system" || end.Level() != tc.level || !strings.Contains(end.Message(), tc.want) ||
+				end.Release != cfg.Version || !strings.Contains(end.Message(), cfg.Branch) || strings.Contains(end.Message(), "\n") {
+				t.Errorf("unexpected outcome entry %+v", end)
+			}
+		})
+	}
 }
 
 func TestPinningPRSearchPreviewsDifferenceFromPRHead(t *testing.T) {
