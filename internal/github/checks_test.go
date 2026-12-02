@@ -27,11 +27,11 @@ func TestReadTagChecksJoinsWorkflowTriggersAndKeepsLatestAttempts(t *testing.T) 
 			writeCheckFixture(t, w, `{"total_count":4,"check_runs":[
 				{"id":1,"name":"Upgrade","status":"completed","conclusion":"failure","app":{"slug":"github-actions"},"check_suite":{"id":101}},
 				{"id":2,"name":"Upgrade","status":"completed","conclusion":"success","app":{"slug":"github-actions"},"check_suite":{"id":102}},
-				{"id":3,"name":"Upgrade","status":"completed","conclusion":"cancelled","html_url":"https://github.com/stackrox/stackrox/actions/runs/303/job/3","app":{"slug":"github-actions"},"check_suite":{"id":103}},
+				{"id":3,"name":"Upgrade","status":"completed","conclusion":"cancelled","html_url":"https://github.com/stackrox/stackrox/actions/runs/303/job/3","app":{"slug":"github-actions"},"check_suite":{"id":103},"output":{"title":"Cancelled","summary":"Upgrade cancelled after timeout.\nTrace ghp_example."}},
 				{"id":4,"name":"Red Hat Konflux / acs-conforma-prod / main","status":"in_progress","app":{"id":296509,"slug":"red-hat-konflux"}}
 			]}`)
 		case "/commits/candidate-sha/statuses":
-			writeCheckFixture(t, w, `[{"context":"external CI","state":"failure"},{"context":"external CI","state":"pending"}]`)
+			writeCheckFixture(t, w, `[{"context":"external CI","state":"failure","description":"No compatible runner"},{"context":"external CI","state":"pending"}]`)
 		case "/actions/runs":
 			if r.URL.Query().Get("head_sha") != "candidate-sha" {
 				t.Errorf("workflow lookup was not scoped to the candidate SHA: %s", r.URL)
@@ -64,6 +64,12 @@ func TestReadTagChecksJoinsWorkflowTriggersAndKeepsLatestAttempts(t *testing.T) 
 		branch.WorkflowURL != "https://github.com/stackrox/stackrox/actions/runs/303" ||
 		!strings.HasSuffix(branch.URL, "/actions/runs/303/job/3") {
 		t.Fatalf("incorrect workflow provenance %+v", branch)
+	}
+	if branch.Diagnostic != "Upgrade cancelled after timeout. Trace [redacted]." ||
+		!slices.ContainsFunc(result.Checks, func(check release.ValidationCheck) bool {
+			return check.Name == "external CI" && check.Diagnostic == "No compatible runner"
+		}) {
+		t.Fatalf("failed check details were lost or unsafe: %+v", result.Checks)
 	}
 }
 

@@ -24,7 +24,7 @@ type (
 		URL        string `json:"html_url"`
 		HeadSHA    string `json:"head_sha"`
 		DetailsURL string `json:"details_url"`
-		Output     struct{ Text string }
+		Output     struct{ Title, Summary, Text string }
 		App        struct {
 			ID   int64  `json:"id"`
 			Slug string `json:"slug"`
@@ -34,10 +34,11 @@ type (
 		} `json:"check_suite"`
 	}
 	commitStatus struct {
-		Context string `json:"context"`
-		State   string `json:"state"`
-		URL     string `json:"target_url"`
-		Creator struct {
+		Context     string `json:"context"`
+		State       string `json:"state"`
+		URL         string `json:"target_url"`
+		Description string `json:"description"`
+		Creator     struct {
 			ID    int64  `json:"id"`
 			Login string `json:"login"`
 		} `json:"creator"`
@@ -55,8 +56,20 @@ type (
 	}
 )
 
-func (run commitCheckRun) check() release.Check {
-	return release.Check{Name: run.Name, Status: run.Status, Conclusion: run.Conclusion, URL: run.URL}
+func (run commitCheckRun) check(token string) release.Check {
+	check := release.Check{Name: run.Name, Status: run.Status, Conclusion: run.Conclusion, URL: run.URL}
+	if check.Result() == release.No {
+		check.Diagnostic = safeGitHubText(cmp.Or(strings.TrimSpace(run.Output.Summary), run.Output.Title), token)
+	}
+	return check
+}
+
+func (status commitStatus) check(token string) release.Check {
+	check := release.Check{Name: status.Context, Status: status.State, URL: status.URL}
+	if check.Result() == release.No {
+		check.Diagnostic = safeGitHubText(status.Description, token)
+	}
+	return check
 }
 
 func (c *Client) readCommitCheckRuns(ctx context.Context, repo, sha string) ([]commitCheckRun, error) {
@@ -154,7 +167,7 @@ func (c *Client) ReadTagChecks(ctx context.Context, target release.Target) (rele
 		}
 	}
 	result.Evidence.Known = result.Evidence.Error == ""
-	result.Checks = validationChecks(runs, statuses, workflows, sha, base, result.Evidence.URL)
+	result.Checks = c.validationChecks(runs, statuses, workflows, sha, base, result.Evidence.URL)
 	for _, workflow := range workflows {
 		path, _, _ := strings.Cut(workflow.Path, "@")
 		if path == ".github/workflows/scan-image-vulnerabilities.yaml" && workflow.Event == "push" &&
@@ -165,7 +178,7 @@ func (c *Client) ReadTagChecks(ctx context.Context, target release.Target) (rele
 	return result, errors.Join(checkErr, statusErr, workflowErr)
 }
 
-func validationChecks(runs []commitCheckRun, statuses []commitStatus, workflows map[int64]workflowRun, sha, base, checksURL string) []release.ValidationCheck {
+func (c *Client) validationChecks(runs []commitCheckRun, statuses []commitStatus, workflows map[int64]workflowRun, sha, base, checksURL string) []release.ValidationCheck {
 	type checkKey struct {
 		name, app, event, ref string
 		scope                 int64
@@ -177,7 +190,7 @@ func validationChecks(runs []commitCheckRun, statuses []commitStatus, workflows 
 			continue
 		}
 		names[run.Name] = true
-		check := release.ValidationCheck{Check: run.check(), App: run.App.Slug, ID: run.ID, AppID: run.App.ID, DetailsURL: run.DetailsURL}
+		check := release.ValidationCheck{Check: run.check(c.token), App: run.App.Slug, ID: run.ID, AppID: run.App.ID, DetailsURL: run.DetailsURL}
 		if strings.Contains(check.App, "konflux") && strings.HasPrefix(run.Name, "Red Hat Konflux / acs-conforma-") {
 			check.ConformaDetails = run.DetailsURL
 			check.ConformaReported = strings.Contains(run.Output.Text, "/logs/verify") &&
@@ -208,9 +221,7 @@ func validationChecks(runs []commitCheckRun, statuses []commitStatus, workflows 
 			continue
 		}
 		names[status.Context] = true
-		checks = append(checks, release.ValidationCheck{Check: release.Check{
-			Name: status.Context, Status: status.State, URL: status.URL,
-		}})
+		checks = append(checks, release.ValidationCheck{Check: status.check(c.token)})
 	}
 	slices.SortFunc(checks, func(a, b release.ValidationCheck) int {
 		if a.Name != b.Name {

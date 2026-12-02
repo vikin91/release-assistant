@@ -36,7 +36,9 @@ func TestDiscoverReadsIncludedPRDirectlyWhenOpenListFails(t *testing.T) {
 		case "/repos/stackrox/collector/branches/" + branch:
 			_, _ = io.WriteString(w, `{"commit":{"sha":"branch-head"}}`)
 		case "/repos/stackrox/collector/pulls":
-			http.Error(w, "unable to list open PRs", http.StatusBadGateway)
+			w.Header().Set("X-GitHub-Request-Id", "A012:BC34")
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = io.WriteString(w, `{"message":"The pull request database is temporarily unavailable."}`)
 		case "/repos/stackrox/collector/pulls/4339":
 			_, _ = io.WriteString(w, `{"number":4339,"state":"closed","merged":true,"merge_commit_sha":"merge",
 				"head":{"sha":"pr-head"},"base":{"ref":"release-3.24"}}`)
@@ -49,12 +51,43 @@ func TestDiscoverReadsIncludedPRDirectlyWhenOpenListFails(t *testing.T) {
 	repo, err := client.Discover(t.Context(), app.DiscoveryRequest{
 		Source: source, Scope: app.ReadPRs | app.ReadTargets, Tracked: []release.Target{target},
 	})
-	if err == nil || repo.PRListEvidence.Fresh() || repo.PRListEvidence.Error == "" {
+	if err == nil || repo.PRListEvidence.Fresh() ||
+		!strings.Contains(repo.PRListEvidence.Error, "The pull request database is temporarily unavailable.") ||
+		!strings.Contains(err.Error(), "GitHub GET /repos/stackrox/collector/pulls rejected (HTTP 502): GitHub server error: The pull request database is temporarily unavailable.") ||
+		!strings.Contains(err.Error(), "GitHub request ID A012:BC34") {
 		t.Fatalf("open PR list failure was lost: %+v, %v", repo.PRListEvidence, err)
 	}
 	if len(repo.PRs) != 1 || repo.PRs[0].Target != target || !repo.PRs[0].Merged || repo.PRs[0].MergeSHA != "merge" ||
 		repo.PRs[0].Base != branch || !repo.PRs[0].Evidence.Fresh() {
 		t.Fatalf("included PR merge was not verified by the individual read: %+v", repo.PRs)
+	}
+}
+
+func TestGetPreservesStructuredGitHubErrorsAndRedactsSecrets(t *testing.T) {
+	server := newFakeServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-GitHub-Request-Id", "A012:BC34")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = io.WriteString(w, `{"message":"Validation Failed\n\u001b[0m secret-client",
+			"errors":[{"message":"base branch is required"},{"code":"missing_field"},
+			{"message":"token=secret-query; https://url-user:url-password@github.test/; ghp_example"}],
+			"extra":"ignored response field"}`)
+	}))
+	c := New("https://url-user:url-password@api.github.test", "secret-client", server.Client())
+	err := c.get(t.Context(), "/repos/acme/repo?token=secret-query", new(map[string]any))
+	if err == nil {
+		t.Fatal("get returned no error")
+	}
+	for _, diagnostic := range []string{err.Error(), requestProblem(err)} {
+		for _, want := range []string{"HTTP 422", "Validation Failed", "base branch is required", "missing_field", "A012:BC34"} {
+			if !strings.Contains(diagnostic, want) {
+				t.Errorf("missing %q in %q", want, diagnostic)
+			}
+		}
+		for _, forbidden := range []string{"secret-client", "secret-query", "url-user", "url-password", "ghp_example", "ignored response field", "\n", "\x1b"} {
+			if strings.Contains(diagnostic, forbidden) {
+				t.Errorf("found %q in %q", forbidden, diagnostic)
+			}
+		}
 	}
 }
 

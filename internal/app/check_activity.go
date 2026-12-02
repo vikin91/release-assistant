@@ -1,11 +1,19 @@
 package app
 
-import "release-assistant/internal/release"
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+
+	"release-assistant/internal/release"
+)
 
 type (
 	checkActivity struct {
-		state checkState
-		note  string
+		state    checkState
+		note     string
+		failures []string
 	}
 	checkState uint8
 )
@@ -32,30 +40,46 @@ func checkStateOf(check release.Check) checkState {
 	}
 }
 
+func (a *checkActivity) observe(check release.Check) {
+	state := checkStateOf(check)
+	a.state = max(a.state, state)
+	if state != checksFailed {
+		return
+	}
+	detail := fmt.Sprintf("%q (%s)", cmp.Or(check.Name, "Unnamed check"), cmp.Or(check.Conclusion, check.Status))
+	if check.Diagnostic != "" {
+		detail += ": " + check.Diagnostic
+	}
+	a.failures = append(a.failures, detail)
+}
+
 func prCheckActivity(pr release.PR) checkActivity {
 	if pr.ChecksEvidence.At.IsZero() && pr.CheckResultsEvidence.At.IsZero() {
 		return checkActivity{}
 	}
 	if !pr.Evidence.Fresh() {
-		return checkActivity{state: checksUnverified}
+		return checkActivity{state: checksUnverified, note: pr.Evidence.Error}
 	}
 	if pr.ChecksEvidence.Fresh() {
-		state := checksAbsent
+		activity := checkActivity{state: checksAbsent}
 		for _, check := range pr.Checks {
 			if check.Required == release.Yes {
-				state = max(state, checkStateOf(check))
+				activity.observe(check)
 			}
 		}
-		return checkActivity{state: state}
+		return activity
 	}
-	activity := checkActivity{state: checksUnverified, note: " Required checks could not be verified."}
+	activity := checkActivity{state: checksUnverified, note: "Required checks could not be verified."}
+	if pr.ChecksEvidence.Error != "" {
+		activity.note += " " + pr.ChecksEvidence.Error
+	}
 	if pr.CheckResultsEvidence.Known {
-		state := checksAbsent
+		results := checkActivity{state: checksAbsent}
 		for _, check := range pr.Checks {
-			state = max(state, checkStateOf(check))
+			results.observe(check)
 		}
-		if state >= checksPending || (state == checksPassed && pr.CheckResultsEvidence.Fresh()) {
-			activity.state = state
+		if results.state >= checksPending || (results.state == checksPassed && pr.CheckResultsEvidence.Fresh()) {
+			activity.state, activity.failures = results.state, results.failures
 		}
 	}
 	return activity
@@ -65,21 +89,27 @@ func rcCheckActivity(validation release.Validation) checkActivity {
 	if validation.Evidence.At.IsZero() {
 		return checkActivity{}
 	}
-	state := checksAbsent
+	activity := checkActivity{state: checksAbsent}
 	for _, check := range validation.Checks {
-		state = max(state, checkStateOf(check.Check))
+		activity.observe(check.Check)
 	}
 	if !validation.Evidence.Fresh() {
-		if state >= checksPending {
-			return checkActivity{state: state, note: " Some check results could not be verified."}
+		activity.note = validation.Evidence.Error
+		if activity.state < checksPending {
+			activity.state = checksUnverified
+		} else if activity.note == "" {
+			activity.note = "Some check results could not be verified."
 		}
-		state = checksUnverified
 	}
-	return checkActivity{state: state}
+	return activity
 }
 
 func (s *Session) recordCheckChange(target release.Target, sha string, before, after checkActivity) {
-	if after == before || after.state == checksUnobserved {
+	slices.Sort(after.failures)
+	slices.Sort(before.failures)
+	after.failures = slices.Compact(after.failures)
+	if after.state == checksUnobserved ||
+		(after.state == before.state && after.note == before.note && slices.Equal(after.failures, slices.Compact(before.failures))) {
 		return
 	}
 	subject := "GitHub validation checks"
@@ -104,6 +134,12 @@ func (s *Session) recordCheckChange(target release.Target, sha string, before, a
 	if after.state == checksFailed || after.state == checksUnverified || after.note != "" {
 		decision = "github-checks-attention"
 	}
-	message := subject + " are " + status + " for " + consoleRevision(target, sha) + "." + after.note
+	message := subject + " are " + status + " for " + consoleRevision(target, sha) + "."
+	if after.note != "" {
+		message += " " + after.note
+	}
+	if len(after.failures) > 0 {
+		message += "\n" + strings.Join(after.failures, "\n")
+	}
 	s.record(target, sha, decision, "", status, "system", message)
 }

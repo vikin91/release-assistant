@@ -12,10 +12,8 @@ import (
 	"net/textproto"
 	"os"
 	"os/exec"
-	"regexp"
 	"strings"
 	"time"
-	"unicode"
 
 	"release-assistant/internal/dispatch"
 	"release-assistant/internal/release"
@@ -24,11 +22,6 @@ import (
 const commitPins = `mutation($input: CreateCommitOnBranchInput!) {
   createCommitOnBranch(input: $input) { commit { oid } }
 }`
-
-var (
-	cliToken        = regexp.MustCompile(`(?:gh[porsu]_|github_pat_)[A-Za-z0-9_]+`)
-	githubRequestID = regexp.MustCompile(`^[a-fA-F0-9:]{1,128}$`)
-)
 
 type pinningCLI struct {
 	path string
@@ -215,25 +208,9 @@ func pinningCLIError(err error, response []byte) error {
 			message += "\n" + text
 		}
 	}
-	for _, name := range []string{"GH_TOKEN", "GITHUB_TOKEN"} {
-		if token := os.Getenv(name); token != "" {
-			message = strings.ReplaceAll(message, token, "[redacted]")
-		}
-	}
-	message = cliToken.ReplaceAllString(message, "[redacted]")
-	message = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, message)
-	message = strings.Join(strings.Fields(message), " ")
+	message = safeGitHubText(message, os.Getenv("GH_TOKEN"), os.Getenv("GITHUB_TOKEN"))
 	if message == "" {
 		return fmt.Errorf("gh exited with status %d", exit.ExitCode())
-	}
-	const limit = 600
-	if runes := []rune(message); len(runes) > limit {
-		message = string(runes[:limit]) + "…"
 	}
 	return errors.New(message)
 }

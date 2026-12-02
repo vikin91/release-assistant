@@ -13,14 +13,24 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"unicode"
 
 	"release-assistant/internal/apilog"
 	"release-assistant/internal/githubread"
 )
 
 const maxPages = 20
+
+var (
+	githubToken     = regexp.MustCompile(`(?:gh[porsu]_|github_pat_)[A-Za-z0-9_]+`)
+	githubRequestID = regexp.MustCompile(`^[a-fA-F0-9:]{1,128}$`)
+	credentialValue = regexp.MustCompile(`(?i)(\b(?:bearer\s+|(?:access[_-]?token|token|password|api[_-]?key|client[_-]?secret)\s*[:=]\s*["']?))[^\s"'&,;]+`)
+	urlUserInfo     = regexp.MustCompile(`(?i)(https?://)[^/\s@]+@`)
+)
 
 type (
 	// Client reads GitHub's REST and GraphQL APIs.
@@ -152,7 +162,7 @@ func (c *Client) readObservation(ctx context.Context, method, endpoint string, p
 		c.saveTagRead(endpoint, tagRead{})
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		failure := &requestError{diagnostic: fmt.Sprintf("GitHub %s %s rejected (HTTP %d): %s", method, safeEndpoint(req.URL.String(), c.token), resp.StatusCode, httpStatusHint(resp)), problem: fmt.Sprintf("%s (HTTP %d).", httpStatusHint(resp), resp.StatusCode), statusCode: resp.StatusCode}
+		failure := c.responseError(req, resp)
 		if rateLimited(resp) {
 			c.backoff.record(resp, failure)
 			if cycle != nil {
@@ -178,6 +188,75 @@ func (c *Client) readObservation(ctx context.Context, method, endpoint string, p
 		}
 	}
 	return nil
+}
+
+// responseError accepts structured GitHub messages and leaves proxy response bodies out of the log.
+func (c *Client) responseError(req *http.Request, resp *http.Response) *requestError {
+	const maxErrorBody = 16 << 10
+	var response struct {
+		Message string                           `json:"message"`
+		Errors  []struct{ Message, Code string } `json:"errors"`
+	}
+	hint := httpStatusHint(resp)
+	problem := fmt.Sprintf("%s (HTTP %d)", hint, resp.StatusCode)
+	diagnostic := fmt.Sprintf("GitHub %s %s rejected (HTTP %d): %s", req.Method, apilog.Resource(req.URL, c.token), resp.StatusCode, hint)
+	var suffix string
+	if body, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBody+1)); err == nil && len(body) <= maxErrorBody {
+		// GitHub can encode errors as either an array or a string.
+		_ = json.Unmarshal(body, &response)
+		password, _ := req.URL.User.Password()
+		credentials := []string{c.token, password}
+		for _, key := range []string{"access_token", "token", "password", "api_key", "client_secret"} {
+			credentials = append(credentials, req.URL.Query()[key]...)
+		}
+		var details []string
+		addDetail := func(message string) {
+			message = safeGitHubText(message, credentials...)
+			if message != "" && !strings.EqualFold(message, hint) && !slices.Contains(details, message) {
+				details = append(details, message)
+			}
+		}
+		addDetail(response.Message)
+		for _, detail := range response.Errors {
+			if detail.Message == "" {
+				detail.Message = detail.Code
+			}
+			addDetail(detail.Message)
+		}
+		if len(details) > 0 {
+			suffix = ": " + safeGitHubText(strings.Join(details, " — "))
+		}
+	}
+	if id := resp.Header.Get("X-GitHub-Request-Id"); githubRequestID.MatchString(id) {
+		suffix += " (GitHub request ID " + id + ")"
+	}
+	return &requestError{
+		diagnostic: diagnostic + suffix, problem: strings.TrimSuffix(problem+suffix, ".") + ".", statusCode: resp.StatusCode,
+	}
+}
+
+// safeGitHubText bounds diagnostic text and removes credentials and terminal controls.
+func safeGitHubText(message string, credentials ...string) string {
+	for _, credential := range credentials {
+		if credential != "" {
+			message = strings.ReplaceAll(message, credential, "[redacted]")
+		}
+	}
+	message = githubToken.ReplaceAllString(message, "[redacted]")
+	message = credentialValue.ReplaceAllString(message, "${1}[redacted]")
+	message = urlUserInfo.ReplaceAllString(message, "${1}[redacted]@")
+	message = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, message)
+	message = strings.Join(strings.Fields(message), " ")
+	const limit = 600
+	if runes := []rune(message); len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return message
 }
 
 func (c *Client) decodeResponse(ctx context.Context, method, endpoint string, decoder *json.Decoder, dst any) error {

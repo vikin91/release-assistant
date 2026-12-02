@@ -66,6 +66,8 @@ type (
 	Check struct {
 		Name, Status, Conclusion, URL string
 		Required                      Truth
+		// Diagnostic is the provider's short, sanitized explanation of a failed check.
+		Diagnostic string `json:",omitempty"`
 		// CheckRunID identifies a PR check run. Commit statuses have no check-run ID.
 		CheckRunID int64
 	}

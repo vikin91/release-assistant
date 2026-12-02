@@ -49,7 +49,7 @@ func (c *Client) ReadBranchVulnerabilityChecks(ctx context.Context, source relea
 	}
 	runs = slices.DeleteFunc(runs, func(run commitCheckRun) bool { return run.HeadSHA != sha })
 	base := "https://github.com/" + source.Repo
-	return validationChecks(runs, nil, nil, sha, base, base+"/commit/"+segment(sha)+"/checks"), nil
+	return c.validationChecks(runs, nil, nil, sha, base, base+"/commit/"+segment(sha)+"/checks"), nil
 }
 
 // ReadRCVulnerabilities reads reports from the tag-push scan workflow for the exact RC.
@@ -159,7 +159,7 @@ func (c *Client) ReadRCVulnerabilities(ctx context.Context, candidate release.Ca
 	// describe the commit's developer policy checks, independently of scan results.
 	if validation.SHA != sha && !prior.Target.Valid() && descendant != "" {
 		checks, _ := c.readCommitCheckRuns(ctx, candidate.Target.Repo, sha)
-		validation.Checks = validationChecks(checks, nil, nil, sha, "https://github.com/"+candidate.Target.Repo, "")
+		validation.Checks = c.validationChecks(checks, nil, nil, sha, "https://github.com/"+candidate.Target.Repo, "")
 		validation.SHA = sha
 	}
 	addConformaOnlyImages(candidate, validation, prior, &review)

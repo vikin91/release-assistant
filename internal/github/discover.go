@@ -594,7 +594,7 @@ func (c *Client) readChecks(ctx context.Context, src release.Source, p *release.
 		p.Checks = append(p.Checks, check)
 	}
 	for _, run := range runs {
-		check := run.check()
+		check := run.check(c.token)
 		check.CheckRunID = run.ID
 		addResult(check, run.App.ID)
 	}
@@ -604,7 +604,7 @@ func (c *Client) readChecks(ctx context.Context, src release.Source, p *release.
 	for _, status := range statuses {
 		if !seenStatuses[status.Context] {
 			seenStatuses[status.Context] = true
-			addResult(release.Check{Name: status.Context, Status: status.State, URL: status.URL}, 0)
+			addResult(status.check(c.token), 0)
 		}
 	}
 	for _, rule := range required {

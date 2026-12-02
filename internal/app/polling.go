@@ -368,7 +368,8 @@ func (s *Session) runPoll(ctx context.Context, generation, revision uint64, sour
 		interval := s.options.RefreshIntervals[job.setting]
 		delay = record.next(interval, s.startupUntil).Sub(now)
 		if record.failures == 1 || previous.next(interval, s.startupUntil).Sub(previous.finished) != delay {
-			message := fmt.Sprintf("The last monitoring attempt failed while %s. The next monitoring attempt for %s is in %s.", err, consoleBranch(source), retryDelay(delay))
+			cause := strings.TrimSuffix(strings.TrimSpace(err.Error()), ".")
+			message := fmt.Sprintf("The last monitoring attempt failed while %s. The next monitoring attempt for %s is in %s.", cause, consoleBranch(source), retryDelay(delay))
 			s.record(release.Target{Repo: source.Repo}, "", "retry-wait", "", message, "system", message)
 		}
 	} else if job.kind == pollTags && source.Name == "acs" && s.repos[source.Name].TagsPending && now.Before(s.startupUntil) {
