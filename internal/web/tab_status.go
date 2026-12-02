@@ -317,7 +317,7 @@ func (p pageModel) branchPinStatus() tabStatus {
 func (p pageModel) pinningPRStatus() tabStatus {
 	branchPins := p.branchPinStatus()
 	if number := p.Snapshot.PinningPRSearch.MatchingPR(); branchPins.State == tabActionNeeded && number != 0 {
-		return tabStatus{State: tabInProgress, Reason: fmt.Sprintf("PR #%d already has the selected component versions. Waiting for the ACS branch pins to match.", number)}
+		return tabStatus{State: tabInProgress, Reason: fmt.Sprintf("Review and merge pinning PR #%d to apply the selected versions to the ACS release branch.", number)}
 	}
 	return branchPins
 }

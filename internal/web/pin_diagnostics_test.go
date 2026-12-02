@@ -66,7 +66,7 @@ func TestPinningDetailsShowsOpenMatchAndActualBranchPins(t *testing.T) {
 	assessWorkflow(&s)
 	body := newBrowser(t, &fakeApplication{snapshot: s}).getBody(t)
 	panel := between(t, body, `id="pinning-details"`, "</table>")
-	for _, want := range []string{"In progress", "https://github.com/stackrox/stackrox/pull/42", "Waiting for the ACS release branch pins to match.", "<code>0.3.12</code>", "Differs"} {
+	for _, want := range []string{"In progress", "Review and merge ", "https://github.com/stackrox/stackrox/pull/42", ">pinning PR #42</a> to apply the selected versions to the ACS release branch.", "<code>0.3.12</code>", "Differs"} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("pinning details missing %q in %s", want, panel)
 		}

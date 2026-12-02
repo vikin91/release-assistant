@@ -4,7 +4,7 @@
     {{$match := .Snapshot.PinningPRSearch.MatchingPR}}
     {{if and $match (eq (truth $pins.BranchStatus) "no")}}
       <p><span class="pill scan-in-progress">In progress</span>
-        <a aria-describedby="new-tab-description" href="https://github.com/{{.Snapshot.Config.ACS.Repo}}/pull/{{$match}}" target="_blank" rel="noreferrer">PR #{{$match}}</a> already has the selected component versions. Waiting for the ACS release branch pins to match.</p>
+        Review and merge <a aria-describedby="new-tab-description" href="https://github.com/{{.Snapshot.Config.ACS.Repo}}/pull/{{$match}}" target="_blank" rel="noreferrer">pinning PR #{{$match}}</a> to apply the selected versions to the ACS release branch.</p>
     {{else}}
       <p><span class="pill {{truth $pins.BranchStatus}}">{{if eq (truth $pins.BranchStatus) "yes"}}✓ Complete{{else if eq (truth $pins.BranchStatus) "no"}}Versions differ{{else}}Unverified{{end}}</span> {{$pins.BranchSummary}}</p>
       {{if $pins.BranchProblems}}<ol class="pin-problems">{{range $pins.BranchProblems}}<li>{{.}}</li>{{end}}</ol>{{end}}

@@ -292,8 +292,8 @@ func TestMatchingOpenPinningPRUpdatesBothPinningStatuses(t *testing.T) {
 	acs.Pins.Versions["fact"] = "3.25.0"
 	s.PinningPRSearch = app.PinningPRSearch{Checked: true, Updates: []app.PinningPRUpdate{{Number: 42, MatchesSelection: true}}}
 
-	assertTabStatus(t, s, "create-pinning-pr", tabInProgress, "PR #42 already has the selected component versions.")
-	assertTabStatus(t, s, "acs-prs", tabInProgress, "PR #42 already has the selected component versions.")
+	assertTabStatus(t, s, "create-pinning-pr", tabInProgress, "Review and merge pinning PR #42")
+	assertTabStatus(t, s, "acs-prs", tabInProgress, "Review and merge pinning PR #42")
 
 	acs.PRs = []release.PR{{
 		Target: release.Target{Repo: acs.Source.Repo, PR: 42}, Base: acs.Source.Branch, State: "open", Evidence: acs.Evidence,
