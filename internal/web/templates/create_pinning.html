@@ -4,6 +4,7 @@
     <h2 class="page-title">Create pinning PR</h2>
   </div>
   {{$search := .Snapshot.PinningPRSearch}}
+  {{$searchProgress := "Searching open PRs for version-file changes…"}}
   <section class="panel" aria-label="Proposed pin changes">
     <p>Target <code>{{$preview.Request.Repo}}</code> · <code>{{$preview.Request.Branch}}</code></p>
     <div class="component-image-table-scroll" role="region" aria-label="Component pins" tabindex="0">
@@ -29,7 +30,7 @@
         <input type="hidden" name="id" value="{{$preview.ID}}">
         <button type="submit" class="button-primary" aria-describedby="pinning-submit-help pinning-token-help{{if $preview.Reasons}} pinning-blockers{{end}}"{{if or (not $preview.ID) $preview.Reasons}} disabled{{end}}>Create pinning PR</button>
       </form>
-      <form method="post" action="{{profileAction .ProfileID}}">
+      <form method="post" action="{{profileAction .ProfileID}}" data-pinning-search>
         <input type="hidden" name="kind" value="find-pinning-pr">
         <input type="hidden" name="tab" value="create-pinning-pr">
         <input type="hidden" name="csrf" value="{{.CSRF}}">
@@ -37,8 +38,8 @@
         <button type="submit"{{if or (not $search.Available) $search.Running}} disabled{{end}}>Find existing pinning PR</button>
       </form>
     </div>
-    {{if $search.Running}}<p role="status">Searching open PRs for version-file changes…</p>
-    {{else if $search.Checked}}
+    <div id="pinning-search-progress" role="status" data-pending-text="{{$searchProgress}}">{{if $search.Running}}{{$searchProgress}}{{end}}</div>
+    {{if and (not $search.Running) $search.Checked}}
       {{with $search.Problem}}<p role="status" class="error-text">Search incomplete. {{.}}</p>{{end}}
       {{if $search.Updates}}
         <ol>{{range $search.Updates}}<li>

@@ -450,6 +450,24 @@ document.addEventListener("DOMContentLoaded", () => {
     filterRetests();
     refreshDashboardNow();
   };
+  const findPinningPR = async (form) => {
+    const button = form.querySelector("button");
+    if (button.disabled) return;
+    const status = document.getElementById("pinning-search-progress");
+    const body = new URLSearchParams(new FormData(form));
+    button.disabled = true;
+    status.textContent = status.dataset.pendingText;
+    submitting = true;
+    try {
+      const response = await fetch(form.getAttribute("action"), { method: "POST", body, redirect: "manual" });
+      if (response.type !== "opaqueredirect") throw new Error("Pinning PR search failed");
+      window.location.reload();
+    } catch {
+      status.textContent = "Could not complete the pinning PR search. Try again.";
+      button.disabled = false;
+      submitting = false;
+    }
+  };
   document.addEventListener("submit", (event) => {
     const form = event.target;
     if (form.matches?.("[data-retest-send-batch]")) {
@@ -458,6 +476,9 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (form.matches?.("[data-retest-send]")) {
       event.preventDefault();
       if (!form.querySelector("button").disabled) void sendRetests([form]);
+    } else if (form.matches?.("[data-pinning-search]")) {
+      event.preventDefault();
+      void findPinningPR(form);
     } else {
       submitting = true;
     }

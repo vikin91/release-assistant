@@ -575,6 +575,45 @@ function retestRow(id, title, disabled = false) {
   ]);
 }
 
+test("shows pinning search progress until the result is ready and allows a retry after failure", async () => {
+  const message = "Searching open PRs for version-file changes…";
+  const progress = domNode("DIV", { id: "pinning-search-progress", "data-pending-text": message });
+  const button = domNode("BUTTON", { type: "submit" });
+  const action = domNode("INPUT", { type: "hidden", name: "kind", value: "find-pinning-pr" });
+  const form = domNode("FORM", { "data-pinning-search": "", action: "/action?release=profile" }, [action, button]);
+  const requests = [];
+  let respond;
+  const page = dashboardPage(livePage({ activeTab: "create-pinning-pr", children: [form, progress] }), {
+    fetchQueue(url, request) {
+      requests.push([url, request.method, request.body.toString(), request.redirect]);
+      return new Promise((resolve) => { respond = resolve; });
+    },
+  });
+  page.start();
+
+  const submit = () => {
+    let prevented = false;
+    page.document.emit("submit", { target: form, preventDefault() { prevented = true; } });
+    return prevented;
+  };
+  assert.equal(submit(), true);
+  assert.equal(button.disabled, true);
+  assert.equal(progress.textContent, message);
+  assert.equal(submit(), true);
+  assert.deepEqual(requests, [["/action?release=profile", "POST", "kind=find-pinning-pr", "manual"]]);
+  assert.equal(page.reloads(), 0);
+
+  respond({ type: "basic" });
+  await new Promise(setImmediate);
+  assert.equal(button.disabled, false);
+  assert.match(progress.textContent, /Could not complete the pinning PR search/);
+  assert.equal(submit(), true);
+  assert.equal(requests.length, 2);
+  respond({ type: "opaqueredirect" });
+  await new Promise(setImmediate);
+  assert.equal(page.reloads(), 1);
+});
+
 test("Send all in one comment submits every retry ID after refresh and locks Send for that PR", async () => {
   const ids = ["3", "4", "5"];
   const queue = ({ showBatch = true, included = ids, extra = [] } = {}) => livePage({ activeTab: "retest-queue", children: [

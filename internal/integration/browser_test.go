@@ -469,7 +469,12 @@ func (f *browserFixture) OpenPinningPR(_ context.Context, _ release.PinningReque
 	return 303, nil
 }
 
-func (f *browserFixture) FindPinningPRs(_ context.Context, source release.Source, version string) ([]release.PinningPRMatch, error) {
+func (f *browserFixture) FindPinningPRs(ctx context.Context, source release.Source, version string) ([]release.PinningPRMatch, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(3 * time.Second):
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failGitHub {
