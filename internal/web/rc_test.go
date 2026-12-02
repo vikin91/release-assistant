@@ -194,7 +194,7 @@ func TestRCTabSeparatesMissingTagsFromAdditionalCheckTimeouts(t *testing.T) {
 		!strings.Contains(cells[5], latest.UTC().Format(time.RFC3339)) {
 		t.Errorf("unexpected main image columns: %s", main)
 	}
-	if !strings.Contains(panel, "3 of 4 CI images available.") ||
+	if !strings.Contains(panel, "3 out of 4 images are available.") ||
 		!strings.Contains(panel, "The corresponding Konflux builds succeeded, but their expected tags are missing in Quay.") ||
 		strings.Contains(panel, plan.Message) {
 		t.Error("missing focused image publication summary")

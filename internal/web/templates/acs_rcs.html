@@ -61,10 +61,8 @@
       {{if and .RC.Candidate.Target.Valid (not .Snapshot.RCImageWaitReason)}}
         {{if and .RC.KonfluxMissing (or .RC.CITotal (eq .RC.MissingAfterBuild .RC.KonfluxMissing))}}
           <div class="rc-summary">
-            {{if and .RC.CITotal (eq .RC.CIAvailable .RC.CITotal)}}
-              <span>All {{.RC.CITotal}} CI {{if eq .RC.CITotal 1}}image is{{else}}images are{{end}} available.</span>
-            {{else if .RC.CITotal}}
-              <span>{{.RC.CIAvailable}} of {{.RC.CITotal}} CI images available.</span>
+            {{if .RC.CITotal}}
+              <span>{{.RC.CIAvailable}} out of {{.RC.CITotal}} images are available.</span>
             {{end}}
             {{if eq .RC.MissingAfterBuild .RC.KonfluxMissing}}
               <span>{{if eq .RC.KonfluxMissing 1}}The corresponding Konflux build succeeded, but its expected tag is missing in Quay.{{else}}The corresponding Konflux builds succeeded, but their expected tags are missing in Quay.{{end}}</span>
