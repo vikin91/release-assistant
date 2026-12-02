@@ -315,6 +315,8 @@ func (p pageModel) createPinningStatus() tabStatus {
 	switch {
 	case pins.PRVersionsStatus == release.Yes:
 		return tabStatus{State: tabComplete, Reason: fmt.Sprintf("Pinning PR #%d contains the selected component versions.", pins.PRNumber)}
+	case pins.BranchStatus == release.Yes:
+		return tabStatus{State: tabComplete, Reason: pins.BranchSummary}
 	case pins.PRVersionsStatus == release.No:
 		return tabStatus{State: tabActionNeeded, Reason: fmt.Sprintf("Pinning PR #%d has different component versions.", pins.PRNumber)}
 	case p.ACS.PinningEvidence.Error != "" || p.ACS.PinningPins.Evidence.Error != "":

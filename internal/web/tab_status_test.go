@@ -276,9 +276,15 @@ func TestCreatePinningPRStatus(t *testing.T) {
 			},
 			want: tabComplete, reason: "PR #53 contains the selected component versions",
 		},
-		"selected pins are newer than the merged PR": {
+		"branch already contains newer pins than the merged PR": {
 			update: func(s *app.Snapshot, acs *release.Repository) {
 				s.Choices.Tags["fact"], acs.Pins.Versions["fact"] = "3.25.2", "3.25.2"
+			},
+			want: tabComplete, reason: "branch pins match every selected component version",
+		},
+		"selected pins differ from the branch and merged PR": {
+			update: func(s *app.Snapshot, _ *release.Repository) {
+				s.Choices.Tags["fact"] = "3.25.2"
 			},
 			want: tabActionNeeded, reason: "PR #53 has different component versions",
 		},
@@ -293,12 +299,29 @@ func TestCreatePinningPRStatus(t *testing.T) {
 			update: func(s *app.Snapshot, acs *release.Repository) {
 				s.Config.PinningPR, acs.PinningPR = 0, nil
 				acs.PinDiscovery.Evidence = acs.Evidence
+				acs.Pins.Versions["fact"] = "3.25.0"
+			},
+			want: tabActionNeeded, reason: "Select or create a pinning PR",
+		},
+		"matching branch pins without a pinning PR": {
+			update: func(s *app.Snapshot, acs *release.Repository) {
+				s.Config.PinningPR, acs.PinningPR = 0, nil
+				acs.PinDiscovery.Evidence = acs.Evidence
+			},
+			want: tabComplete, reason: "branch pins match every selected component version",
+		},
+		"historical matching branch pins without a pinning PR": {
+			update: func(s *app.Snapshot, acs *release.Repository) {
+				s.Config.PinningPR, acs.PinningPR = 0, nil
+				acs.PinDiscovery.Evidence = acs.Evidence
+				acs.Pins.Evidence.Historical = true
 			},
 			want: tabActionNeeded, reason: "Select or create a pinning PR",
 		},
 		"pinning evidence is historical": {
 			update: func(_ *app.Snapshot, acs *release.Repository) {
 				acs.PinningPins.Evidence.Historical = true
+				acs.Pins.Versions["fact"] = "3.25.0"
 			},
 			want: tabPending,
 		},
