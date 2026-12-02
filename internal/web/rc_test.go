@@ -10,6 +10,7 @@ import (
 
 	"release-assistant/internal/app"
 	"release-assistant/internal/dispatch"
+	"release-assistant/internal/images"
 	"release-assistant/internal/release"
 )
 
@@ -137,6 +138,48 @@ func TestRCTabShowsLastResultsWhileRecheckingBranch(t *testing.T) {
 	}
 }
 
+func TestRCTabSummarizesConfiguredImagesAcrossColumns(t *testing.T) {
+	config := prefilledConfig("4.11.8")
+	config.Branch = "release-4.11"
+	evidence := release.Evidence{At: time.Now(), Known: true}
+	target := release.Target{Repo: config.ACS().Repo, Tag: "4.11.8-rc.1"}
+	s := app.Snapshot{
+		Config: config,
+		Repositories: []release.Repository{{
+			Source: config.ACS(), Evidence: evidence,
+			Candidate: release.Candidate{Target: target, SHA: "rc-commit", Number: 1, Evidence: evidence},
+		}},
+		Inventory: release.Inventory{
+			ReleaseVersion: config.Version, Evidence: evidence, Versions: map[string]string{"acs": target.Tag},
+		},
+		Plans: []release.Plan{{
+			Target: target, SHA: "rc-commit", Evidence: evidence,
+			Runs: []release.Run{{Job: "main-on-push", ID: "18", Status: "in_progress"}},
+		}},
+	}
+	for _, image := range images.ExpectedRCImages(4, target.Tag) {
+		image.Present, image.Evidence = release.Yes, evidence
+		if image.Family == "konflux" {
+			switch image.Name {
+			case "main":
+				continue
+			case "operator-bundle", "operator-index":
+				image.Present = release.No
+			}
+		}
+		s.Inventory.ReleaseImages = append(s.Inventory.ReleaseImages, image)
+	}
+	assessWorkflow(&s)
+	panel := activityPanel(t, newBrowser(t, &fakeApplication{snapshot: s}).getBody(t), "acs-rcs")
+	if !strings.Contains(panel, "37 out of 40 images are available.") {
+		t.Fatal("the image summary must include configured pending and missing images in the total")
+	}
+	main := between(t, panel, "<code>main</code></th>", "</tr>")
+	if !strings.Contains(main, "Build running") || !strings.Contains(main, ">Pending</span>") {
+		t.Fatal("the running build must have a pending image")
+	}
+}
+
 func TestRCTabSeparatesMissingTagsFromAdditionalCheckTimeouts(t *testing.T) {
 	s := workflowStatusSnapshot()
 	target := s.Candidate().Target
@@ -194,7 +237,7 @@ func TestRCTabSeparatesMissingTagsFromAdditionalCheckTimeouts(t *testing.T) {
 		!strings.Contains(cells[5], latest.UTC().Format(time.RFC3339)) {
 		t.Errorf("unexpected main image columns: %s", main)
 	}
-	if !strings.Contains(panel, "3 out of 4 images are available.") ||
+	if !strings.Contains(panel, "3 out of 28 images are available.") ||
 		!strings.Contains(panel, "The corresponding Konflux builds succeeded, but their expected tags are missing in Quay.") ||
 		strings.Contains(panel, plan.Message) {
 		t.Error("missing focused image publication summary")

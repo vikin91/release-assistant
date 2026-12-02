@@ -27,7 +27,7 @@ type (
 		UnverifiedJobs                             []release.Run
 		Diagnostics                                []retryDiagnostic
 		LookupTimedOut                             bool
-		CIAvailable, CITotal                       int
+		ImagesAvailable, ImageTotal                int
 		KonfluxMissing, MissingAfterBuild          int
 	}
 	rcBuildModel struct {
@@ -110,19 +110,22 @@ func (p *pageModel) prepareRC() {
 		p.TabStatuses["component-prs"].State == tabComplete &&
 		p.TabStatuses["component-releases"].State == tabComplete &&
 		p.TabStatuses["acs-prs"].State == tabComplete
-	for _, check := range p.Snapshot.Assessment.Images {
-		if check.Image.Component != "acs" {
-			continue
-		}
-		switch check.Image.Family {
-		case "ci":
-			p.RC.CITotal++
-			if check.Status == release.Yes {
-				p.RC.CIAvailable++
+	for _, group := range p.ReleaseImages.Groups {
+		for _, row := range group.Rows {
+			p.RC.ImageTotal += len(row.CI)
+			for _, image := range row.CI {
+				if image.Check.Status == release.Yes {
+					p.RC.ImagesAvailable++
+				}
 			}
-		case "konflux":
-			if check.Status == release.No {
-				p.RC.KonfluxMissing++
+			if row.Konflux != nil {
+				p.RC.ImageTotal++
+				switch row.Konflux.Check.Status {
+				case release.Yes:
+					p.RC.ImagesAvailable++
+				case release.No:
+					p.RC.KonfluxMissing++
+				}
 			}
 		}
 	}

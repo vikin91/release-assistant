@@ -59,12 +59,10 @@
       {{end}}
       {{if and (not .RC.CutRCURL) .RC.ReadyForFirstRC}}<p>The release branch is ready for RC.0. <a aria-describedby="new-tab-description" href="{{url .RC.WorkflowURL}}" target="_blank" rel="noreferrer">Open release workflow</a></p>{{end}}
       {{if and .RC.Candidate.Target.Valid (not .Snapshot.RCImageWaitReason)}}
-        {{if and .RC.KonfluxMissing (or .RC.CITotal (eq .RC.MissingAfterBuild .RC.KonfluxMissing))}}
+        {{if and .RC.ImageTotal .ReleaseImages.Total}}
           <div class="rc-summary">
-            {{if .RC.CITotal}}
-              <span>{{.RC.CIAvailable}} out of {{.RC.CITotal}} images are available.</span>
-            {{end}}
-            {{if eq .RC.MissingAfterBuild .RC.KonfluxMissing}}
+            <span>{{.RC.ImagesAvailable}} out of {{.RC.ImageTotal}} images are available.</span>
+            {{if and .RC.KonfluxMissing (eq .RC.MissingAfterBuild .RC.KonfluxMissing)}}
               <span>{{if eq .RC.KonfluxMissing 1}}The corresponding Konflux build succeeded, but its expected tag is missing in Quay.{{else}}The corresponding Konflux builds succeeded, but their expected tags are missing in Quay.{{end}}</span>
             {{end}}
           </div>
