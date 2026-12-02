@@ -136,6 +136,10 @@ func run() error {
 		stop()
 	case <-ctx.Done():
 		stop()
+		log.Append(app.Record{
+			At: time.Now(), Decision: "shutdown", Origin: "system",
+			Result: fmt.Sprintf("Shutdown requested (%v). Waiting for active HTTP requests and monitoring to finish and saving pending dashboard state.", context.Cause(ctx)),
+		})
 	}
 	dispatcher.Stop()
 	closing, cancel := context.WithTimeout(context.Background(), 10*time.Second)
