@@ -68,12 +68,17 @@ type (
 			Login string `json:"login"`
 		} `json:"user"`
 		Head struct {
-			SHA string `json:"sha"`
+			SHA  string `json:"sha"`
+			Ref  string `json:"ref"`
+			Repo struct {
+				FullName string `json:"full_name"`
+			} `json:"repo"`
 		} `json:"head"`
 		Base struct {
 			Ref string `json:"ref"`
 			SHA string `json:"sha"`
 		} `json:"base"`
+		ChangedFiles       *int              `json:"changed_files"`
 		Merged             bool              `json:"merged"`
 		MergedAt           *time.Time        `json:"merged_at"`
 		CreatedAt          time.Time         `json:"created_at"`

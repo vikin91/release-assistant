@@ -468,3 +468,18 @@ func (f *browserFixture) OpenPinningPR(_ context.Context, _ release.PinningReque
 	f.pinningPRs++
 	return 303, nil
 }
+
+func (f *browserFixture) FindPinningPRs(_ context.Context, source release.Source, version string) ([]release.PinningPRMatch, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.failGitHub {
+		return nil, fmt.Errorf("fixture GitHub reads are unavailable")
+	}
+	if f.step >= 3 || source != (release.Config{Branch: source.Branch}).ACS() {
+		return nil, nil
+	}
+	return []release.PinningPRMatch{{
+		Number: 202, Title: "Fixture: update component version files",
+		Head: "pin-head", HeadRepo: "stackrox/stackrox", HeadRef: "fixture/update-pins", Pins: f.pins("pin-head", version),
+	}}, nil
+}

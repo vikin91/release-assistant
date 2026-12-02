@@ -5,6 +5,7 @@ import (
 	"html"
 	"net/http"
 	"net/url"
+	"os/exec"
 	"strings"
 	"testing"
 
@@ -36,5 +37,73 @@ func TestPinningFailurePageShowsManualCommandAndPermissions(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Errorf("pinning page missing %q", want)
 		}
+	}
+}
+
+func TestFindPinningPRShowsManualUpdate(t *testing.T) {
+	cfg := validACS5Config()
+	pr := app.PinningPRUpdate{
+		Number: 42, Title: "Component pins <script>", HeadRepo: "example/stackrox", HeadRef: "dev/pins",
+		Request: release.PinningRequest{
+			Repo: cfg.ACS().Repo, Version: cfg.Version, Branch: cfg.Branch, Head: "reviewed-pr-head",
+			Changes: []release.PinChange{{Path: "FACT_VERSION", Before: "0.3.76\n", After: "0.3.77\n"}},
+		},
+	}
+	fake := &fakeApplication{snapshot: app.Snapshot{
+		Config: cfg, Monitoring: true, Generation: 7,
+		PinningPRSearch: app.PinningPRSearch{Available: true, Checked: true, Updates: []app.PinningPRUpdate{pr}},
+	}}
+	b := newBrowser(t, fake)
+	w := b.post(url.Values{"kind": {"find-pinning-pr"}, "tab": {"create-pinning-pr"}, "generation": {"7"}})
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/?tab=create-pinning-pr#pinning-pr-search" ||
+		len(fake.actions) != 1 || fake.actions[0].Kind != "find-pinning-pr" || fake.actions[0].Generation != 7 {
+		t.Fatalf("status = %d, location = %q, actions = %v", w.Code, w.Header().Get("Location"), fake.actions)
+	}
+	body := b.getBody(t)
+	panel := activityPanel(t, body, "create-pinning-pr")
+	for _, want := range []string{
+		"Find existing pinning PR", `href="https://github.com/stackrox/stackrox/pull/42"`,
+		"#42 Component pins &lt;script&gt;", "Manual steps to update existing pinning PR #42",
+		"Copy update command", "In this PR", "<code>0.3.76</code>", "<code>0.3.77</code>",
+	} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("pinning page missing %q", want)
+		}
+	}
+	if strings.Contains(activityPanel(t, body, "acs-prs"), "Manual steps to update existing pinning PR") {
+		t.Fatal("search results appeared in the ACS PR view")
+	}
+
+	command := manualPinningUpdateCommand(pr)
+	for _, want := range []string{
+		"gh api --hostname github.com 'repos/stackrox/stackrox/pulls/42'",
+		"'open release-5.0 example/stackrox dev/pins reviewed-pr-head'",
+		"git fetch 'https://github.com/example/stackrox.git' 'refs/heads/dev/pins'",
+		"test \"$(git rev-parse FETCH_HEAD)\" = 'reviewed-pr-head'",
+		"git commit -m '" + pr.Request.Title() + "' -- 'FACT_VERSION'",
+		"check_pr\n  git push 'https://github.com/example/stackrox.git' 'HEAD:refs/heads/dev/pins'",
+	} {
+		if !strings.Contains(command, want) {
+			t.Errorf("manual update missing %q", want)
+		}
+	}
+	check := exec.CommandContext(t.Context(), "/bin/sh", "-n")
+	check.Stdin = strings.NewReader(command)
+	if output, err := check.CombinedOutput(); err != nil {
+		t.Fatalf("invalid shell syntax: %v\n%s", err, output)
+	}
+}
+
+func TestPinningPRSearchDistinguishesNoMatchesFromFailure(t *testing.T) {
+	for name, problem := range map[string]string{"complete": "", "incomplete": "GitHub unavailable"} {
+		t.Run(name, func(t *testing.T) {
+			snapshot := app.Snapshot{Config: validACS5Config(), Monitoring: true,
+				PinningPRSearch: app.PinningPRSearch{Available: true, Checked: true, Problem: problem}}
+			panel := activityPanel(t, newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t), "create-pinning-pr")
+			if strings.Contains(panel, "No open PRs") != (problem == "") ||
+				strings.Contains(panel, "Search incomplete.") != (problem != "") {
+				t.Fatal("search status does not distinguish an empty result from a failed read")
+			}
+		})
 	}
 }

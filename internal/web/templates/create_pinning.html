@@ -3,6 +3,49 @@
   <div class="workflow-heading">
     <h2 class="page-title">Create pinning PR</h2>
   </div>
+  {{$search := .Snapshot.PinningPRSearch}}
+  <section class="panel" id="pinning-pr-search" aria-label="Find existing pinning PR">
+    <form method="post" action="{{profileAction .ProfileID}}">
+      <input type="hidden" name="kind" value="find-pinning-pr">
+      <input type="hidden" name="tab" value="create-pinning-pr">
+      <input type="hidden" name="csrf" value="{{.CSRF}}">
+      <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
+      <button type="submit"{{if or (not $search.Available) $search.Running}} disabled{{end}}>Find existing pinning PR</button>
+    </form>
+    {{if $search.Running}}<p role="status">Searching open PRs for version-file changes…</p>
+    {{else if $search.Checked}}
+      {{with $search.Problem}}<p role="status" class="error-text">Search incomplete. {{.}}</p>{{end}}
+      {{if $search.Updates}}
+        <ol>{{range $search.Updates}}<li>
+          <a aria-describedby="new-tab-description" href="https://github.com/{{.Request.Repo}}/pull/{{.Number}}" target="_blank" rel="noreferrer">#{{.Number}} {{.Title}}</a>
+          · <a href="#update-pinning-pr-{{.Number}}" data-open-section>Manual update steps</a>
+        </li>{{end}}</ol>
+      {{else if not $search.Problem}}
+        <p role="status">No open PRs that change the version files were found on this branch.</p>
+      {{end}}
+    {{else if not .Snapshot.Monitoring}}
+      <p class="muted">Activate this release to search for open PRs.</p>
+    {{end}}
+  </section>
+  {{range $update := $search.Updates}}
+    <section class="panel" id="update-pinning-pr-{{.Number}}" aria-labelledby="update-pinning-pr-heading-{{.Number}}">
+      <h3 id="update-pinning-pr-heading-{{.Number}}">Manual steps to update existing pinning PR #{{.Number}}</h3>
+      {{with manualPinningUpdateCommand .}}
+        <table aria-label="Changes to this PR">
+          <thead><tr><th scope="col">Version file</th><th scope="col">In this PR</th><th scope="col">Update to</th></tr></thead>
+          <tbody>{{range $update.Request.Changes}}<tr>
+            <th scope="row"><code>{{.Path}}</code></th><td><code>{{trimSpace .Before}}</code></td><td><code>{{trimSpace .After}}</code></td>
+          </tr>{{end}}</tbody>
+        </table>
+        <p class="muted">Run from a clean StackRox checkout with <code>gh</code> configured and push access to the PR’s source branch. The command checks the PR head, creates a commit in a detached checkout, and pushes it to the PR’s source branch.</p>
+        <div class="copyable-text rerun-command">
+          <pre><code>{{.}}</code></pre>
+          <button type="button" data-copy-text>Copy update command</button>
+          <span role="status" data-copy-status data-live-preserve></span>
+        </div>
+      {{else}}<p>{{or .Problem "The PR’s source branch could not be verified."}}</p>{{end}}
+    </section>
+  {{end}}
   <section class="panel" aria-label="Proposed pin changes">
     <p>Target <code>{{$preview.Request.Repo}}</code> · <code>{{$preview.Request.Branch}}</code></p>
     <div class="component-image-table-scroll" role="region" aria-label="Component pins" tabindex="0">

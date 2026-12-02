@@ -45,6 +45,12 @@ An explicit click with writes enabled sends the request through the dispatcher,
 which checks the branch head and reviewed file contents before creating the
 PR. Version-file PRs follow the ordinary ACS PR workflow.
 
+The creation screen can search open PRs for the configured release on demand.
+The search compares changed file paths and reads matching PRs’ version files at
+their verified head commits. Manual update commands use those contents and
+recheck the PR head when the user runs them. Search results are scoped to the
+creation screen and held in memory.
+
 Monitoring starts when GitHub verifies the current candidate tag and commit.
 Konflux Retest determines which jobs qualify. Before posting an RC retry in
 Interactive or automatic mode, dispatch verifies that the current branch pins

@@ -24,6 +24,7 @@ type (
 	// PinningRow shows how one selected component would affect the release branch.
 	PinningRow struct {
 		Name, Path, Current, Tag string
+		Verified                 bool
 	}
 )
 
@@ -75,9 +76,10 @@ func pinningPreview(x Snapshot, available, creating bool) PinningPreview {
 		}
 		selections = append(selections, row.Tag)
 		version := strings.TrimPrefix(row.Tag, "v")
-		if !slices.ContainsFunc(x.Assessment.Conditions, func(c release.Condition) bool {
+		row.Verified = slices.ContainsFunc(x.Assessment.Conditions, func(c release.Condition) bool {
 			return c.Name == "tag "+name && c.Status == release.Yes
-		}) {
+		})
+		if !row.Verified {
 			completeDiff = false
 			p.Reasons = append(p.Reasons, fmt.Sprintf("Select a verified %s tag in Component releases.", row.Name))
 		} else if pinsReady {

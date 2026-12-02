@@ -14,6 +14,12 @@ type (
 	PinChange struct {
 		Path, Before, After string
 	}
+	// PinningPRMatch holds a version-file PR found in an explicit search.
+	PinningPRMatch struct {
+		Number                         int
+		Title, Head, HeadRepo, HeadRef string
+		Pins                           Pins
+	}
 	// PinningRequest binds a creation to the release branch revision shown to the user.
 	PinningRequest struct {
 		Repo, Branch, Head, Version string

@@ -101,6 +101,8 @@ type (
 		Monitoring bool
 		// PinningPreview reflects the current tags and branch pins.
 		PinningPreview PinningPreview
+		// PinningPRSearch holds the results of the last on-demand pinning PR search.
+		PinningPRSearch PinningPRSearch
 		// CreatedPinningPR holds the confirmation for the current session.
 		CreatedPinningPR dispatch.PinningReceipt
 		// ResumedAt identifies the latest activation of previously observed work.
@@ -189,6 +191,7 @@ type (
 		rcVulnerabilities     map[release.Target]release.RCVulnerabilities
 		branchVulnerabilities release.RCVulnerabilities
 
+		pinningSearch     pinningSearch
 		creatingPinningPR bool
 		createdPinningPR  dispatch.PinningReceipt
 	}
@@ -318,6 +321,9 @@ func (s *Session) recordReadResult(target release.Target, operation, message str
 func (s *Session) Apply(ctx context.Context, a Action) error {
 	if s.options.Profiles && (a.Kind == "add-release" || a.Kind == "remove-release" || a.Kind == "open-release" || a.Kind == "activate-release" || a.Kind == "configure") {
 		return s.applyProfile(a)
+	}
+	if a.Kind == "find-pinning-pr" {
+		return s.findPinningPRs(ctx, a)
 	}
 	if a.Kind == "create-pinning-pr" {
 		return s.createPinningPR(ctx, a)
@@ -802,6 +808,7 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	})
 	x.Assessment = release.Assess(release.Input{Config: c, Choices: choices, Repositories: x.Repositories, Inventory: x.Inventory})
 	x.PinningPreview = pinningPreview(x, s.dispatcher.PinningAvailable(), work.creatingPinningPR)
+	x.PinningPRSearch = s.pinningPRSearch(x, work.pinningSearch)
 	if work.createdPinningPR.Number != 0 {
 		x.CreatedPinningPR = work.createdPinningPR
 	}

@@ -69,6 +69,7 @@ func New(application Application) (http.Handler, error) {
 		"pinVersion":                  pinVersion, "pinDiffers": pinDiffers,
 		"tabPage": tabPage, "tabTitle": tabTitle, "tabHelp": tabHelp, "tabStep": tabStep,
 		"prComponent": prComponent, "manualPinningCommand": manualPinningCommand,
+		"manualPinningUpdateCommand": manualPinningUpdateCommand, "trimSpace": strings.TrimSpace,
 		"tabLink": func(page pageModel, tab, label string) any {
 			return struct {
 				Page       pageModel
@@ -323,6 +324,8 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 		}
 	case "refresh-rc":
 		destination += "#cut-rc"
+	case "find-pinning-pr":
+		destination = "/?tab=create-pinning-pr#pinning-pr-search"
 	case "refresh-images":
 		if r.PostForm.Get("tab") == "acs-rcs" {
 			destination += "#release-images"
@@ -542,6 +545,10 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 	case "create-pinning-pr":
 		if a.ID == "" {
 			return a, fmt.Errorf("the reviewed pinning request is missing")
+		}
+	case "find-pinning-pr":
+		if form.Get("tab") != "create-pinning-pr" {
+			return a, fmt.Errorf("find existing pinning PRs from Create pinning PR")
 		}
 	case "check-pr-retries", "refresh-pr":
 		if a.Target.PR < 1 || !a.Target.Valid() || a.SHA == "" {
