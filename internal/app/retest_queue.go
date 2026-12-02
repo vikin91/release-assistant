@@ -15,8 +15,10 @@ import (
 type (
 	// RetestItem identifies one pending retry for the lifetime of the queue item.
 	RetestItem struct {
-		ID                      uint64
-		Target                  release.Target
+		ID     uint64
+		Target release.Target
+		// SHA binds the queued retry to its verified revision.
+		SHA                     string
 		Title, Branch           string
 		Kind, Payload, Job, URL string
 		Blocked                 string
@@ -88,7 +90,7 @@ func (s *Session) syncRetestQueue(views []dispatch.View, reports []release.Manua
 		if !ok || meta.sha != sha {
 			return
 		}
-		item.Title, item.Branch = meta.title, meta.branch
+		item.SHA, item.Title, item.Branch = sha, meta.title, meta.branch
 		item.key = retestKey{item.Target, sha, item.Kind, evidence}
 		pending[item.key] = item
 	}

@@ -17,7 +17,7 @@ func TestRetestQueueRendersOnlySupportedActions(t *testing.T) {
 	snapshot := app.Snapshot{
 		Config: config, Generation: 8, Interactive: true, WritesEnabled: true,
 		RetestQueue: []app.RetestItem{
-			{ID: 1, Target: tag, Kind: "konflux", Payload: "/retest main tag:5.0.1-rc.1", Job: "main", URL: "https://example.com/main"},
+			{ID: 1, Target: tag, SHA: "rc-head", Kind: "konflux", Payload: "/retest main tag:5.0.1-rc.1", Job: "main", URL: "https://example.com/main"},
 			{ID: 2, Target: pr, Kind: "actions", Payload: "gh api --method POST repos/acme/rox/actions/jobs/91/rerun", Job: "E2E / Upgrade", URL: "https://example.com/job/91", Title: "Backport <fix>", Branch: config.Branch},
 			{ID: 3, Target: pr, Kind: "prow", Payload: "/test gke", Job: "ci/prow/gke", URL: "https://example.com/prow", Title: "Backport <fix>", Branch: config.Branch},
 			{ID: 5, Target: pr, Kind: "konflux", Payload: "/konflux-retest main-on-push", Job: "main-on-push", MissingBuild: true},
@@ -39,6 +39,8 @@ func TestRetestQueueRendersOnlySupportedActions(t *testing.T) {
 	panel := activityPanel(t, body, "retest-queue")
 	for _, needle := range []string{
 		"Backport &lt;fix&gt;", "https://example.com/main", "https://example.com/job/91", "https://example.com/prow",
+		`href="https://github.com/stackrox/stackrox/commit/rc-head" target="_blank" rel="noreferrer" aria-describedby="new-tab-description">Tag 5.0.1-rc.1</a>`,
+		`href="https://github.com/stackrox/stackrox/pull/17#new_comment_field"`,
 		"https://example.com/comment/4", "GitHub confirmed the comment.", "<td>Sent</td>",
 		`name="queue_id" value="1"`, `<button type="submit">Send</button>`,
 		`<code data-copy-value>gh api --method POST repos/acme/rox/actions/jobs/91/rerun</code>`,
@@ -68,6 +70,30 @@ func TestRetestQueueRendersOnlySupportedActions(t *testing.T) {
 	sent, skipped := strings.Index(log, "<td>Sent</td>"), strings.Index(log, "<td>Skipped</td>")
 	if sent < 0 || skipped < 0 || sent >= skipped {
 		t.Fatal("the queue log should list the latest decision first")
+	}
+}
+
+func TestRetestQueueTagHeadersUseEachQueuedRevision(t *testing.T) {
+	cfg := validACS5Config()
+	tag := release.Target{Repo: cfg.ACS().Repo, Tag: "5.0.1-rc.1"}
+	snapshot := app.Snapshot{Config: cfg, RetestQueue: []app.RetestItem{
+		{ID: 1, Target: tag, SHA: "old-head", Sending: true},
+		{ID: 2, Target: tag, SHA: "new-head"},
+		{ID: 3, Target: tag, SHA: "old-head", Sending: true},
+		{ID: 4, Target: release.Target{Repo: cfg.ACS().Repo, Tag: "5.0.1-rc.0"}},
+	}}
+	panel := activityPanel(t, newBrowser(t, &fakeApplication{snapshot: snapshot}).getBody(t), "retest-queue")
+	oldGroup := between(t, panel, `data-live-key="retest-target:stackrox/stackrox@5.0.1-rc.1:old-head"`, "</tbody>")
+	for _, want := range []string{`href="https://github.com/stackrox/stackrox/commit/old-head"`, `data-live-key="retest:1"`, `data-live-key="retest:3"`} {
+		if !strings.Contains(oldGroup, want) {
+			t.Errorf("old revision group is missing %q", want)
+		}
+	}
+	newGroup := between(t, panel, `data-live-key="retest-target:stackrox/stackrox@5.0.1-rc.1:new-head"`, "</tbody>")
+	if !strings.Contains(newGroup, `href="https://github.com/stackrox/stackrox/commit/new-head"`) ||
+		!strings.Contains(newGroup, `data-live-key="retest:2"`) || strings.Contains(panel, "tree/refs/tags/") ||
+		strings.Contains(panel, ">Tag 5.0.1-rc.0</a>") {
+		t.Fatal("tag headings should link only to their exact queued commits")
 	}
 }
 

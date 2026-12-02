@@ -143,6 +143,13 @@ func TestRetestQueuePriorityAndTargetScope(t *testing.T) {
 	}
 	var got []release.Target
 	for _, item := range s.Snapshot().RetestQueue {
+		wantSHA := "head"
+		if item.Target.Tag != "" {
+			wantSHA = "tag"
+		}
+		if item.SHA != wantSHA {
+			t.Errorf("queue revision for %s = %q, want %q", item.Target, item.SHA, wantSHA)
+		}
 		got = append(got, item.Target)
 	}
 	if !slices.Equal(got, want) {

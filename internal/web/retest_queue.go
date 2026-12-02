@@ -3,8 +3,8 @@ package web
 import (
 	"fmt"
 	"iter"
-	"net/url"
 	"slices"
+	"strings"
 
 	"release-assistant/internal/app"
 	"release-assistant/internal/release"
@@ -17,6 +17,7 @@ type (
 	}
 	retestGroup struct {
 		Target                    release.Target
+		Key                       string
 		Label, URL, Title, Branch string
 		Items                     []app.RetestItem
 		BatchIDs                  []uint64
@@ -50,19 +51,24 @@ func (p pageModel) RetestBuckets() []retestBucket {
 				break
 			}
 		}
-		n := len(bucket.Groups)
-		if n == 0 || bucket.Groups[n-1].Target != item.Target {
-			repoURL := "https://github.com/" + item.Target.Repo
-			label, link := "Tag "+item.Target.Tag, repoURL+"/tree/refs/tags/"+url.PathEscape(item.Target.Tag)
-			if item.Target.PR > 0 {
-				label, link = fmt.Sprintf("PR #%d", item.Target.PR), fmt.Sprintf("%s/pull/%d", repoURL, item.Target.PR)
-			}
-			bucket.Groups = append(bucket.Groups, retestGroup{
-				Target: item.Target, Label: label, URL: link, Title: item.Title, Branch: item.Branch,
-			})
-			n++
+		key := item.Target.String()
+		if item.Target.Tag != "" {
+			key += ":" + item.SHA
 		}
-		group := &bucket.Groups[n-1]
+		index := slices.IndexFunc(bucket.Groups, func(group retestGroup) bool { return group.Key == key })
+		if index < 0 {
+			label := "Tag " + item.Target.Tag
+			link := commentURL(release.Proposal{Target: item.Target, SHA: item.SHA})
+			if item.Target.PR > 0 {
+				label = fmt.Sprintf("PR #%d", item.Target.PR)
+				link = strings.TrimSuffix(link, "#new_comment_field")
+			}
+			index = len(bucket.Groups)
+			bucket.Groups = append(bucket.Groups, retestGroup{
+				Target: item.Target, Key: key, Label: label, URL: link, Title: item.Title, Branch: item.Branch,
+			})
+		}
+		group := &bucket.Groups[index]
 		group.Items = append(group.Items, item)
 		if item.Target.PR > 0 && item.Batchable && item.Blocked == "" && !item.Sending {
 			group.BatchIDs = append(group.BatchIDs, item.ID)

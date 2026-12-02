@@ -15,11 +15,11 @@
     <table class="retest-items" aria-labelledby="retest-table-{{.Source.Name | urlquery}}">
       <thead><tr><th scope="col">ID</th><th scope="col">Request</th><th scope="col">Actions</th></tr></thead>
       {{range .Groups}}{{$group := .}}
-        <tbody aria-labelledby="retests-{{.Target}}" data-retest-group="{{.Target.Repo}} {{.Label}} {{.Title}} {{.Branch}}" data-live-key="retest-target:{{.Target}}">
-          <tr data-retest-header data-live-key="retest-header:{{.Target}}"><th id="retests-{{.Target}}" class="retest-target" scope="rowgroup" colspan="3">
+        <tbody aria-labelledby="retests-{{.Key}}" data-retest-group="{{.Target.Repo}} {{.Label}} {{.Title}} {{.Branch}}" data-live-key="retest-target:{{.Key}}">
+          <tr data-retest-header data-live-key="retest-header:{{.Key}}"><th id="retests-{{.Key}}" class="retest-target" scope="rowgroup" colspan="3">
             <div class="section-heading">
               <div>
-                <a href="{{url .URL}}" target="_blank" rel="noreferrer" aria-describedby="new-tab-description">{{.Label}}</a>
+                {{if url .URL}}<a href="{{url .URL}}" target="_blank" rel="noreferrer" aria-describedby="new-tab-description">{{.Label}}</a>{{else}}{{.Label}}{{end}}
                 <span class="muted">· {{.Target.Repo}}{{with .Title}} · {{.}}{{end}}{{with .Branch}} · {{.}}{{end}}</span>
               </div>
               {{if and $.Snapshot.WritesEnabled $.Snapshot.Interactive (ge (len .BatchIDs) 2)}}
@@ -41,7 +41,7 @@
               <td>
                 {{if eq .Kind "actions"}}API call{{else}}Comment{{end}} <code data-copy-value>{{.Payload}}</code>
                 <small class="retest-job muted">{{if url .URL}}<a href="{{url .URL}}" target="_blank" rel="noreferrer" aria-describedby="new-tab-description">{{.Job}}</a>{{else}}{{.Job}}{{end}} {{if .MissingBuild}}has not started{{else}}failed{{end}}</small>
-                {{if eq .Kind "prow"}}<small><a href="{{url $group.URL}}#new_comment_field" target="_blank" rel="noreferrer" aria-describedby="new-tab-description">Post manually on GitHub</a></small>{{end}}
+                {{if and (eq .Kind "prow") (url $group.URL)}}<small><a href="{{url $group.URL}}#new_comment_field" target="_blank" rel="noreferrer" aria-describedby="new-tab-description">Post manually on GitHub</a></small>{{end}}
                 {{if and $.Profiles (not .ObservedAt.IsZero)}}<small class="retest-job muted">Observed {{when .ObservedAt}}</small>{{end}}
                 {{if .Blocked}}<small id="retest-blocker-{{.ID}}" class="retest-job muted">{{.Blocked}}</small>{{end}}
                 {{if and (eq .Kind "konflux") $.AutomaticRetryPermissions (not .Blocked)}}<small class="retest-job muted">Waiting for automatic posting.</small>{{end}}
