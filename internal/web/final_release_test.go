@@ -2,6 +2,7 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -16,13 +17,16 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 	final := release.Target{Repo: config.ACS().Repo, Tag: config.Version}
 	evidence := release.Evidence{Known: true, At: time.Now()}
 	application := &fakeApplication{snapshot: app.Snapshot{
-		Config: config, Generation: 7,
+		Config: config, Generation: 7, CanReviewFinalChecks: true,
+		FinalCheckReviews: map[string]string{"check:12": "external"},
 		Repositories: []release.Repository{{Source: config.ACS(), Candidate: release.Candidate{
 			Target: release.Target{Repo: final.Repo, Tag: final.Tag + "-rc.4"}, SHA: "candidate-commit", Evidence: evidence,
 		}}},
 		Plans: []release.Plan{{Target: final, SHA: "final-commit", Validation: release.Validation{
 			SHA: "final-commit", Evidence: evidence, Checks: []release.ValidationCheck{
-				{Ref: "5.0.1", Check: release.Check{Name: "Final tag smoke test", Status: "completed", Conclusion: "failure"}},
+				{ID: 12, Ref: "5.0.1", Attempt: 2, Check: release.Check{Name: "Final tag smoke test", Status: "completed", Conclusion: "failure"}},
+				{ID: 13, Ref: "5.0.1", Retried: true, Check: release.Check{Name: "Final tag build check", Status: "in_progress"}},
+				{ID: 14, Ref: "5.0.1", Check: release.Check{Name: "Passing rerun", Status: "completed", Conclusion: "success"}},
 				{Ref: "5.0.1-rc.4", Check: release.Check{Name: "RC smoke test", Status: "completed", Conclusion: "failure"}},
 			},
 		}}},
@@ -66,13 +70,22 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 	if commit < 0 || fetch <= commit || summary <= fetch || strings.Count(found, ">Fetch tags</button>") != 1 {
 		t.Fatal("expected one Fetch tags button between the commit link and image availability summary")
 	}
-	for _, text := range []string{"Cut RC", "Refresh RC", "candidate-commit", "RC smoke test"} {
+	for _, text := range []string{"Cut RC", "Refresh RC", "candidate-commit", "RC smoke test", "Passing rerun"} {
 		if strings.Contains(found, text) {
 			t.Errorf("final tag page shows RC content %q", text)
 		}
 	}
 	if strings.Contains(activityPanel(t, body, "acs-rcs"), "Final tag smoke test") {
 		t.Fatal("final validation leaked into the RC panel")
+	}
+	validation := between(t, found, `id="final-release-validation"`, "</section>")
+	for _, text := range []string{
+		"Passing checks are hidden.", "Review decisions are local notes", "Each retry starts a new review at To do.",
+		"<option value=\"external\" selected>External issue</option>", ">Attempt 2</span>", ">Retried</span>",
+	} {
+		if !strings.Contains(validation, text) {
+			t.Errorf("final validation lacks %q", text)
+		}
 	}
 	response := browser.post(url.Values{"kind": {"fetch-acs-tags"}, "tab": {"acs-release"}, "generation": {"7"}})
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/?tab=acs-release" ||
@@ -89,5 +102,25 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 		len(application.actions) != 2 || application.actions[1].Kind != "refresh-images" ||
 		application.actions[1].Target != final || application.actions[1].SHA != "final-commit" {
 		t.Fatalf("Refresh images returned %d, Location %q, actions %+v", response.Code, response.Header().Get("Location"), application.actions)
+	}
+	form = formContaining(t, validation, `name="id" value="check:12"`)
+	values := url.Values{"review": {"flake"}}
+	for _, field := range []string{"kind", "tab", "csrf", "generation", "repo", "tag", "sha", "id"} {
+		values.Set(field, formInputValue(t, form, field))
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "http://127.0.0.1:8080/action", strings.NewReader(values.Encode()))
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	request.Header.Set("Origin", "http://127.0.0.1:8080")
+	request.Header.Set("Cookie", browser.cookie)
+	response = httptest.NewRecorder()
+	browser.handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent || len(application.actions) != 3 {
+		t.Fatalf("check review returned %d, actions %+v", response.Code, application.actions)
+	}
+	action := application.actions[2]
+	if action.Kind != "review-final-check" || action.Target != final || action.SHA != "final-commit" ||
+		action.ID != "check:12" || action.CheckReview != "flake" {
+		t.Fatalf("incorrect check review action %+v", action)
 	}
 }

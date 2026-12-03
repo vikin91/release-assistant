@@ -1,6 +1,11 @@
 {{define "rc-validation"}}
   <section class="panel" id="{{.RC.ValidationID}}" aria-labelledby="{{.RC.ValidationID}}-heading">
     <h3 id="{{.RC.ValidationID}}-heading">{{.RC.ValidationTitle}}</h3>
+    {{$final := eq .Tab "acs-release"}}
+    {{if $final}}
+      <p class="muted final-check-help">This list shows only failed, canceled, and running checks. Passing checks are hidden.</p>
+      <p class="muted final-check-help">Review decisions are local notes for the release engineer. They don’t change GitHub check results or release readiness. Each retry starts a new review at To do.</p>
+    {{end}}
     {{if .RC.CommitURL}}
       <div class="control-row rc-links">
         <a aria-describedby="new-tab-description" href="{{url .RC.CommitURL}}" target="_blank" rel="noreferrer">Commit <code>{{.RC.Plan.Plan.SHA}}</code></a>
@@ -17,13 +22,39 @@
       <table class="rc-validation-checks" aria-labelledby="{{.RC.ValidationID}}-heading">
         <thead><tr><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
         <tbody>
+          {{$reviews := finalCheckReviewOptions}}
           {{range .RC.ValidationRows}}
             <tr data-live-key="{{$.RC.ValidationID}}:{{.Key}}">
-              <th scope="row">{{if .WorkflowName}}{{.WorkflowName}} / {{end}}{{.Name}}</th>
+              <th scope="row">{{if .WorkflowName}}{{.WorkflowName}} / {{end}}{{.Name}}{{with .AttemptLabel}} <span class="pill final-check-attempt">{{.}}</span>{{end}}</th>
               <td><span class="pill component-image-status {{.Class}}">{{.Status}}</span></td>
               <td>
                 <div class="rc-row-links">
                   <a aria-describedby="new-tab-description" href="{{url .URL}}" target="_blank" rel="noreferrer">{{.LinkLabel}}</a>
+                  {{if $final}}
+                    {{if .ReviewID}}
+                      <form method="post" action="{{profileAction $.ProfileID}}" data-check-review>
+                        <input type="hidden" name="kind" value="review-final-check">
+                        <input type="hidden" name="tab" value="acs-release">
+                        <input type="hidden" name="csrf" value="{{$.CSRF}}">
+                        <input type="hidden" name="generation" value="{{$.Snapshot.Generation}}">
+                        <input type="hidden" name="repo" value="{{$.RC.Plan.Plan.Target.Repo}}">
+                        <input type="hidden" name="tag" value="{{$.RC.Plan.Plan.Target.Tag}}">
+                        <input type="hidden" name="sha" value="{{$.RC.Plan.Plan.SHA}}">
+                        <input type="hidden" name="id" value="{{.ReviewID}}">
+                        <select name="review" data-saved-review="{{.Review}}" aria-label="Review status for {{if .WorkflowName}}{{.WorkflowName}} / {{end}}{{.Name}}"{{if not $.Snapshot.CanReviewFinalChecks}} disabled{{end}}>
+                          {{$selected := .Review}}
+                          <optgroup label="Needs a decision or action">
+                            {{range $reviews}}{{if not .NonBlocking}}<option value="{{.Value}}"{{if eq .Value $selected}} selected{{end}}>{{.Label}}</option>{{end}}{{end}}
+                          </optgroup>
+                          <optgroup label="Non-blocking reasons">
+                            {{range $reviews}}{{if .NonBlocking}}<option value="{{.Value}}"{{if eq .Value $selected}} selected{{end}}>{{.Label}}</option>{{end}}{{end}}
+                          </optgroup>
+                        </select>
+                        {{if $.Snapshot.CanReviewFinalChecks}}<noscript><button type="submit">Save review</button></noscript>{{end}}
+                        <small class="muted final-check-feedback" data-check-review-feedback role="status"></small>
+                      </form>
+                    {{else}}<small class="muted">Review unavailable</small>{{end}}
+                  {{end}}
                 </div>
                 {{with .Retry}}{{template "rc-retry" .}}{{end}}
               </td>

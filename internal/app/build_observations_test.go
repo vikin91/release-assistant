@@ -7,6 +7,28 @@ import (
 	"release-assistant/internal/release"
 )
 
+func TestRetriedBuildsKeepExactJobAndRevision(t *testing.T) {
+	previous := release.Plan{SHA: "commit", Runs: []release.Run{
+		{Job: "build", ID: "11", CheckID: 11, Outcome: "failure"},
+		{Job: "other", ID: "12", CheckID: 12},
+	}}
+	current := release.Plan{SHA: "commit", Runs: []release.Run{
+		{Job: "build", ID: "13", CheckID: 13},
+		{Job: "other", ID: "12", CheckID: 12},
+		{Job: "unverified", CheckID: 14},
+	}}
+	markRetriedBuilds(previous, &current)
+	if current.Runs[0].ExecutionKey() != "check:13" || !current.Runs[0].Retried ||
+		current.Runs[1].Retried || current.Runs[2].Retried {
+		t.Fatalf("incorrect retry labels: %+v", current.Runs)
+	}
+	next := release.Plan{SHA: "commit", Runs: []release.Run{{Job: "build", ID: "13", CheckID: 13}}}
+	markRetriedBuilds(current, &next)
+	if !next.Runs[0].Retried {
+		t.Fatal("retry label disappeared on refresh")
+	}
+}
+
 func TestRetainedBuildObservationStaysDisplayOnly(t *testing.T) {
 	now := time.Now()
 	previous := release.Plan{

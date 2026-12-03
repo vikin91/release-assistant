@@ -98,6 +98,58 @@ func TestReadTagChecksPreservesPartialEvidenceOnActionsFailure(t *testing.T) {
 	}
 }
 
+func TestReadFinalTagChecksVerifiesAttemptsForPartialReruns(t *testing.T) {
+	target := release.Target{Repo: "stackrox/stackrox", Tag: "5.0.1"}
+	server := newFakeServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/repos/"+target.Repo) {
+		case "/commits/refs/tags/5.0.1":
+			writeCheckFixture(t, w, `{"sha":"final-sha"}`)
+		case "/commits/final-sha/check-runs":
+			if r.URL.Query().Get("filter") != "all" {
+				t.Error("final tag read did not request prior check attempts")
+			}
+			writeCheckFixture(t, w, `{"total_count":8,"check_runs":[
+				{"id":12,"name":"Upgrade","status":"in_progress","app":{"slug":"github-actions"},"check_suite":{"id":101}},
+				{"id":11,"name":"Upgrade","status":"completed","conclusion":"failure","app":{"slug":"github-actions"},"check_suite":{"id":101}},
+				{"id":13,"name":"Other job","status":"completed","conclusion":"cancelled","app":{"slug":"github-actions"},"check_suite":{"id":101}},
+				{"id":15,"name":"Recovered","status":"completed","conclusion":"success","app":{"slug":"github-actions"},"check_suite":{"id":101}},
+				{"id":14,"name":"Recovered","status":"completed","conclusion":"failure","app":{"slug":"github-actions"},"check_suite":{"id":101}},
+				{"id":21,"name":"Konflux build","status":"completed","conclusion":"failure","app":{"slug":"konflux"},"check_suite":{"id":102}},
+				{"id":20,"name":"Konflux build","status":"completed","conclusion":"failure","app":{"slug":"konflux"},"check_suite":{"id":102}},
+				{"id":23,"name":"Upgrade","status":"completed","conclusion":"failure","app":{"slug":"github-actions"},"check_suite":{"id":103}}
+			]}`)
+		case "/commits/final-sha/statuses":
+			writeCheckFixture(t, w, `[{"id":30,"context":"external CI","state":"failure"}]`)
+		case "/actions/runs":
+			writeCheckFixture(t, w, `{"total_count":2,"workflow_runs":[
+				{"id":301,"check_suite_id":101,"workflow_id":200,"head_sha":"final-sha","head_branch":"5.0.1","event":"push","run_attempt":3},
+				{"id":302,"check_suite_id":103,"workflow_id":200,"head_sha":"final-sha","head_branch":"release-5.0","event":"push","run_attempt":2}
+			]}`)
+		case "/actions/runs/301/attempts/3/jobs":
+			writeCheckFixture(t, w, `{"total_count":2,"jobs":[
+				{"check_run_url":"https://api.github.com/repos/stackrox/stackrox/check-runs/12"},
+				{"check_run_url":"https://api.github.com/repos/stackrox/stackrox/check-runs/15"}
+			]}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	c := New(server.URL, "", server.Client())
+	got, err := c.ReadTagChecks(t.Context(), target)
+	if err != nil || len(got.Checks) != 6 {
+		t.Fatalf("final checks = %+v, error = %v", got, err)
+	}
+	byID := make(map[int64]release.ValidationCheck)
+	for _, check := range got.Checks {
+		byID[check.ID] = check
+	}
+	if byID[12].Attempt != 3 || byID[13].Attempt != 0 || byID[23].Attempt != 0 ||
+		byID[15].Reviewable() || !byID[21].Retried || byID[0].ExecutionKey() != "status:30" {
+		t.Fatalf("incorrect attempt evidence: %+v", got.Checks)
+	}
+}
+
 func TestPRCheckResultsStayCurrentWhenRequiredSettingsAreUnavailable(t *testing.T) {
 	server := newFakeServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {

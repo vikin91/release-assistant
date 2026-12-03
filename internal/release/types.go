@@ -79,6 +79,12 @@ type (
 		App                                     string
 		Event, Ref                              string
 		WorkflowName, WorkflowURL, WorkflowPath string
+		// Attempt is the verified Actions workflow attempt that contains this check.
+		Attempt int `json:",omitempty"`
+		// Retried records a replacement check when the provider has no attempt number.
+		Retried bool `json:",omitempty"`
+		// StatusID identifies a commit status report when there is no check run.
+		StatusID int64 `json:",omitempty"`
 		// ConformaReported records whether GitHub published the policy result summary.
 		ConformaReported bool
 		// ConformaDetails identifies the policy PipelineRun and the GitHub App that reported it.
@@ -178,6 +184,8 @@ type (
 	Run struct {
 		Job, ID, Status, Outcome, URL string
 		Eligible                      bool
+		// Retried indicates that a newer verified check replaced a run of this job.
+		Retried bool `json:",omitempty"`
 		// CheckID can identify a GitHub check even when its PipelineRun identity is unknown.
 		CheckID int64
 		// LastVerified is display-only evidence for the same check.

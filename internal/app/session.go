@@ -53,11 +53,15 @@ type (
 		Repositories           []release.Repository
 		Inventory              release.Inventory
 		// FinalImages and FinalImageError hold registry observations for the final ACS tag.
-		FinalImages       []release.Image
-		FinalImageError   string
-		Plans             []release.Plan
-		ManualRetries     []release.ManualRetryReport
-		RCVulnerabilities []release.RCVulnerabilities
+		FinalImages     []release.Image
+		FinalImageError string
+		// FinalCheckReviews contains local review decisions for the verified final tag.
+		FinalCheckReviews map[string]string
+		// CanReviewFinalChecks reports whether this release can save local decisions.
+		CanReviewFinalChecks bool
+		Plans                []release.Plan
+		ManualRetries        []release.ManualRetryReport
+		RCVulnerabilities    []release.RCVulnerabilities
 		// VulnerabilityBranchSHA is the verified branch commit used by the review.
 		VulnerabilityBranchSHA string
 		// BranchVulnerabilities holds scan evidence for the current untagged tip.
@@ -125,7 +129,9 @@ type (
 		Target                  release.Target
 		SHA, ID, Component, Tag string
 		Choice                  release.Choice
-		Enabled                 bool
+		// CheckReview is the local decision for the execution identified by ID.
+		CheckReview string
+		Enabled     bool
 		// Nil settings are omitted from the submitted form.
 		Interactive, RequirePRLabel *bool
 		StartupReadLimit            *int
@@ -363,6 +369,8 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 	defer s.mu.Unlock()
 	var err error
 	switch a.Kind {
+	case "review-final-check":
+		return s.reviewFinalCheck(a)
 	case "fetch-tag-names", "verify-recent-tags", "select-fetched-tag":
 		return s.requestComponentTagAction(a)
 	case "refresh-prs":
@@ -714,6 +722,10 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 		RefreshIntervals: maps.Clone(s.options.RefreshIntervals), Config: c, Choices: choices, Error: work.errorText, Generation: s.generation,
 		ResumedAt:  work.resumedAt,
 		Monitoring: active, Interactive: true, PRRetryChecks: make(map[release.Target]PRRetryCheck, len(work.prRetryChecks)),
+	}
+	if target, sha := work.repos["acs"].FinalRelease(); sha != "" && s.options.ReleaseState != nil {
+		x.FinalCheckReviews = maps.Clone(s.options.ReleaseState.file.FinalCheckReviews[finalCheckReviewScope(target, sha)])
+		x.CanReviewFinalChecks = active
 	}
 	x.RCVulnerabilities = work.vulnerabilityReviews()
 	branch := work.repos["acs"]

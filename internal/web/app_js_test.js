@@ -93,7 +93,10 @@ function makePage({ sections = [], storage = new Map(), session = "session:1", h
       vm.runInNewContext(appSource, {
         document, window, AbortSignal, URLSearchParams,
         FormData: class {
-          constructor(form) { return form.querySelectorAll('input[type="hidden"]').map(({ name, value }) => [name, value]); }
+          constructor(form) {
+            return [...form.querySelectorAll('input[type="hidden"]'), ...form.querySelectorAll("select")]
+              .map(({ name, value }) => [name, value]);
+          }
         },
         fetch: (url, options) => (
           url === "/activity" ? fetchActivity : options.method === "POST" ? fetchQueue : fetchDashboard
@@ -399,12 +402,15 @@ test("activity updates preserve scrolling when session storage is unavailable", 
 });
 
 function matches(node, selector) {
-  if (selector === "details" || selector === "button") return node.tagName.toLowerCase() === selector;
+  if (selector === "details" || selector === "button" || selector === "select") return node.tagName.toLowerCase() === selector;
   if (selector.startsWith("#")) return node.id === selector.slice(1);
   if (selector === "[hidden]") return node.hidden;
   if (selector === "button:not(:disabled)") return node.tagName === "BUTTON" && !node.disabled;
   if (selector === 'input[name="queue_id"]') return node.tagName === "INPUT" && node.name === "queue_id";
   if (selector === 'input[type="hidden"]') return node.tagName === "INPUT" && node.type === "hidden";
+  if (selector === "form[data-check-review] select[name=review]") {
+    return node.tagName === "SELECT" && node.name === "review" && node.parentNode?.hasAttribute("data-check-review");
+  }
   if (/^\[[^\]]+\]$/.test(selector)) return node.hasAttribute(selector.slice(1, -1));
   return false;
 }
@@ -499,6 +505,59 @@ test("updates keyed rows in place, preserves drafts and focus, and applies saved
   assert.equal(page.document.activeElement, draft);
   assert.equal(page.reloads(), 0);
   assert.equal(page.timeouts[0].delay, 60_000);
+});
+
+test("saves final check decisions on selection and resets a replacement run", async () => {
+  const row = (id, value) => domNode("TR", { "data-live-key": `check:${id}` }, [
+    domNode("FORM", { "data-check-review": "" }, [
+      domNode("INPUT", { type: "hidden", name: "id", value: String(id) }),
+      domNode("SELECT", { name: "review", value, "data-saved-review": value }),
+      domNode("SMALL", { "data-check-review-feedback": "" }),
+    ]),
+  ]);
+  const initialRow = row(11, "to-do");
+  const form = initialRow.firstChild;
+  const select = form.querySelector("select");
+  const feedback = form.querySelector("[data-check-review-feedback]");
+  const requests = [];
+  let finishSave;
+  const page = dashboardPage(livePage({ children: [initialRow] }), {
+    fetchQueue: (url, options) => {
+      requests.push({ url, options });
+      return new Promise((resolve) => { finishSave = resolve; });
+    },
+  });
+  form.action = "/action?release=profile";
+  form.elements = { namedItem: () => select };
+  select.form = form;
+  form.requestSubmit = () => page.document.emit("submit", { target: form, preventDefault() {} });
+  const choose = (value) => {
+    select.value = value;
+    page.document.emit("change", { target: select });
+  };
+  page.start();
+  await new Promise(setImmediate);
+  choose("infrastructure");
+  assert.equal(select.disabled, true);
+  assert.equal(requests[0].url, form.action);
+  assert.equal(requests[0].options.body.get("id"), "11");
+  assert.equal(requests[0].options.body.get("review"), "infrastructure");
+  finishSave({ ok: true });
+  await new Promise(setImmediate);
+  assert.equal(select.disabled, false);
+  assert.equal(feedback.textContent, "Saved");
+
+  choose("flake");
+  finishSave({ ok: false });
+  await new Promise(setImmediate);
+  assert.equal(select.value, "infrastructure");
+  assert.match(feedback.textContent, /Could not save/);
+
+  page.updateTo(livePage({ children: [row(12, "to-do")] }));
+  await page.timeouts.shift()();
+  const dashboard = page.document.getElementById("live-dashboard");
+  assert.equal(dashboard.querySelector("select").value, "to-do");
+  assert.notEqual(dashboard.querySelector("select"), select);
 });
 
 test("keeps the queue search and row identities across a live refresh", async () => {

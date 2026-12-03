@@ -62,6 +62,9 @@ func (s *Session) observeRCPlan(target release.Target, plan release.Plan) {
 func (s *Session) observeACSTagPlan(target release.Target, sha string, plan release.Plan) {
 	plan.Target = target
 	previous := s.plans[target]
+	if final, finalSHA := s.repos["acs"].FinalRelease(); target == final && sha == finalSHA && sha != "" {
+		markRetriedBuilds(previous, &plan)
+	}
 	s.recordCheckChange(target, plan.Validation.SHA, rcCheckActivity(previous.Validation), rcCheckActivity(plan.Validation))
 	retainVerifiedBuilds(previous, &plan)
 	retainSupersededStartFailures(previous, &plan)

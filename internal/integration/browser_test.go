@@ -187,9 +187,20 @@ func (f *browserFixture) ReadTagChecks(ctx context.Context, target release.Targe
 	}
 	validation := release.Validation{SHA: plan.SHA, Evidence: observation()}
 	if _, _, _, final := release.Version(target.Tag); final && target.Repo == "stackrox/stackrox" {
-		validation.Checks = []release.ValidationCheck{{Check: release.Check{
+		f.mu.Lock()
+		step := f.step
+		f.mu.Unlock()
+		check := release.ValidationCheck{ID: 101, Check: release.Check{
 			Name: "Fixture: final release smoke test", Status: "completed", Conclusion: "failure",
-		}}}
+		}}
+		if step >= 6 {
+			check.ID, check.Attempt = 102, 2
+			check.Status, check.Conclusion = "in_progress", ""
+		}
+		if step >= 7 {
+			check.Status, check.Conclusion = "completed", "success"
+		}
+		validation.Checks = []release.ValidationCheck{check}
 	}
 	return validation, nil
 }
@@ -431,7 +442,7 @@ func TestBrowserFixture(t *testing.T) {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if _, err := fmt.Fprintf(w, `<!doctype html><title>Fixture controls</title><h1>Fixture observations, step %d</h1><p>Fake comments sent: %d. Fake pinning PRs created: %d. No external services are called.</p><p>Steps: 0 open PR; 1 merged with newer tag; 2 images present; 3 ACS branch version files updated; 4 ACS PR merged and later component PR; 5 final ACS tag.</p><a href="/">Open assistant</a><form method="post"><button name="action" value="advance">Advance fixture observations</button><button name="action" value="github-fail">Simulate GitHub failure</button><button name="action" value="github-recover">Restore GitHub</button><button name="action" value="pin-file">Simulate missing pin version file</button><button name="action" value="pin-recover">Restore branch pin files</button><button name="action" value="finish">Finish browser validation</button></form>`, f.step, f.writes, f.pinningPRs); err != nil {
+		if _, err := fmt.Fprintf(w, `<!doctype html><title>Fixture controls</title><h1>Fixture observations, step %d</h1><p>Fake comments sent: %d. Fake pinning PRs created: %d. No external services are called.</p><p>Steps: 0 open PR; 1 merged with newer tag; 2 images present; 3 ACS branch version files updated; 4 ACS PR merged and later component PR; 5 final ACS tag with a failed check; 6 running retry; 7 passing retry.</p><a href="/">Open assistant</a><form method="post"><button name="action" value="advance">Advance fixture observations</button><button name="action" value="github-fail">Simulate GitHub failure</button><button name="action" value="github-recover">Restore GitHub</button><button name="action" value="pin-file">Simulate missing pin version file</button><button name="action" value="pin-recover">Restore branch pin files</button><button name="action" value="finish">Finish browser validation</button></form>`, f.step, f.writes, f.pinningPRs); err != nil {
 			t.Errorf("write browser fixture controls: %v", err)
 		}
 	})

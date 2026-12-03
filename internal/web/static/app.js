@@ -366,7 +366,7 @@ document.addEventListener("DOMContentLoaded", () => {
   document.addEventListener("input", rememberEdit, true);
   document.addEventListener("change", rememberEdit, true);
   let submitting = false;
-  let retestRevision = 0;
+  let dashboardRevision = 0;
   const pendingRetests = new Set();
   const pendingRetestBatches = new Set();
   const retestID = (form) => form.querySelector('input[name="queue_id"]').value;
@@ -446,7 +446,7 @@ document.addEventListener("DOMContentLoaded", () => {
         for (const button of buttons) button.disabled = false;
       }
     }
-    retestRevision++;
+    dashboardRevision++;
     filterRetests();
     refreshDashboardNow();
   };
@@ -468,6 +468,34 @@ document.addEventListener("DOMContentLoaded", () => {
       submitting = false;
     }
   };
+  const saveCheckReview = async (form) => {
+    const select = form.elements.namedItem("review");
+    if (select.disabled) return;
+    const feedback = form.querySelector("[data-check-review-feedback]");
+    const body = new URLSearchParams(new FormData(form));
+    const previous = select.dataset.savedReview || "to-do";
+    form.setAttribute("aria-busy", "true");
+    select.disabled = true;
+    feedback.textContent = "Saving…";
+    try {
+      const response = await fetch(form.action, {
+        method: "POST", body, headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5_000),
+      });
+      if (!response.ok) throw new Error("Check review save failed");
+      select.dataset.savedReview = select.value;
+      feedback.textContent = "Saved";
+    } catch {
+      select.value = previous;
+      feedback.textContent = "Could not save this decision. Refresh and try again.";
+    } finally {
+      form.removeAttribute("aria-busy");
+      select.disabled = false;
+      dashboardRevision++;
+    }
+  };
+  document.addEventListener("change", (event) => {
+    if (event.target.matches("form[data-check-review] select[name=review]")) event.target.form.requestSubmit();
+  });
   document.addEventListener("submit", (event) => {
     const form = event.target;
     if (form.matches?.("[data-retest-send-batch]")) {
@@ -479,6 +507,9 @@ document.addEventListener("DOMContentLoaded", () => {
     } else if (form.matches?.("[data-pinning-search]")) {
       event.preventDefault();
       void findPinningPR(form);
+    } else if (form.matches?.("[data-check-review]")) {
+      event.preventDefault();
+      void saveCheckReview(form);
     } else {
       submitting = true;
     }
@@ -506,6 +537,7 @@ document.addEventListener("DOMContentLoaded", () => {
       return;
     }
     if (current.hasAttribute("data-live-preserve") || pendingRetests.has(current.dataset.liveKey) ||
+        (current.hasAttribute("data-check-review") && current.hasAttribute("aria-busy")) ||
         (current.hasAttribute("data-retest-header") && batchPending(current))) return;
     const keepInput = current.tagName === "INPUT" && editedControls.has(current) && !incoming.disabled;
     const value = current.value;
@@ -547,6 +579,9 @@ document.addEventListener("DOMContentLoaded", () => {
       cursor = cursor.nextSibling;
       removed.remove();
     }
+    if (current.tagName === "SELECT" && current.matches("form[data-check-review] select[name=review]")) {
+      current.value = incoming.value;
+    }
   };
 
   let dashboardRefreshing = false;
@@ -555,7 +590,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const refreshDashboard = async () => {
     if (dashboardRefreshing) return;
     dashboardRefreshing = true;
-    const revision = retestRevision;
+    const revision = dashboardRevision;
     try {
       if (document.hidden || submitting) return;
       const response = await fetch(tabURL(activeTab), { cache: "no-store", signal: AbortSignal.timeout(5_000) });
@@ -566,7 +601,7 @@ document.addEventListener("DOMContentLoaded", () => {
       if (incoming.body.dataset.session !== document.body.dataset.session) {
         throw new Error("Release configuration changed. Reload the page to continue.");
       }
-      if (document.hidden || submitting || revision !== retestRevision) return;
+      if (document.hidden || submitting || revision !== dashboardRevision) return;
       saveSections();
       const active = document.activeElement;
       const scrollX = window.scrollX;
@@ -591,7 +626,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const { loading, konfluxHealth } = document.body.dataset;
       const regularDelay = konfluxHealth === "unverified" ? 30_000 : 60_000;
       const delay = loading === "true" || konfluxHealth === "pending" ? 1_000 : hasShortRefresh(activeTab) ? 5_000 : regularDelay;
-      dashboardTimer = window.setTimeout(refreshDashboard, revision === retestRevision ? delay : 0);
+      dashboardTimer = window.setTimeout(refreshDashboard, revision === dashboardRevision ? delay : 0);
     }
   };
   refreshDashboardNow = () => {

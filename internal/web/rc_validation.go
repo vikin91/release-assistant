@@ -11,6 +11,7 @@ import (
 
 type rcValidationRow struct {
 	Key, Name, WorkflowName, Status, Class, URL, LinkLabel string
+	ReviewID, Review, AttemptLabel                         string
 	Retry                                                  *rcRetryModel
 }
 
@@ -37,6 +38,15 @@ func (rc rcModel) validationStatus() tabStatus {
 }
 
 func (p *pageModel) prepareRCValidation(plan release.Plan, runs map[string]release.Run, retries map[string]*buildRetryCandidate, imageJobs map[string]bool) {
+	final := p.Tab == "acs-release"
+	checksByID := make(map[int64]release.ValidationCheck)
+	if final {
+		for _, check := range plan.Validation.Checks {
+			if check.ID > 0 {
+				checksByID[check.ID] = check
+			}
+		}
+	}
 	// A verified Konflux tag run takes precedence over other runs on the same SHA.
 	for _, run := range plan.Runs {
 		if imageJobs[run.Job] || run.ID == "" {
@@ -54,12 +64,16 @@ func (p *pageModel) prepareRCValidation(plan release.Plan, runs map[string]relea
 		if candidate := retries[run.Job]; rcRetryMatches(candidate, run, plan.SHA) {
 			row.Retry = new(p.rcRetry(candidate))
 		}
+		if final {
+			observed := checksByID[run.CheckID]
+			p.setCheckReview(&row, run.ExecutionKey(), observed.Attempt, observed.Retried || run.Retried)
+		}
 		p.RC.ValidationRows = append(p.RC.ValidationRows, row)
 	}
 
 	seenKonflux := make(map[string]bool)
 	for _, observed := range plan.Validation.Checks {
-		if p.Tab == "acs-release" && observed.Ref != "" && strings.TrimPrefix(observed.Ref, "refs/tags/") != plan.Target.Tag {
+		if final && observed.Ref != "" && strings.TrimPrefix(observed.Ref, "refs/tags/") != plan.Target.Tag {
 			continue
 		}
 		check := observed.Check
@@ -80,6 +94,9 @@ func (p *pageModel) prepareRCValidation(plan release.Plan, runs map[string]relea
 		p.RC.ValidationObserved = true
 		if row.Status != "" {
 			row.WorkflowName = observed.WorkflowName
+			if final {
+				p.setCheckReview(&row, observed.ExecutionKey(), observed.Attempt, observed.Retried)
+			}
 			p.RC.ValidationRows = append(p.RC.ValidationRows, row)
 		}
 	}
@@ -89,6 +106,19 @@ func (p *pageModel) prepareRCValidation(plan release.Plan, runs map[string]relea
 		}
 		return cmp.Compare(a.Name, b.Name)
 	})
+}
+
+func (p *pageModel) setCheckReview(row *rcValidationRow, id string, attempt int, retried bool) {
+	row.ReviewID = id
+	row.Review = p.Snapshot.FinalCheckReviews[id]
+	if id != "" {
+		row.Key = id
+	}
+	if attempt > 1 {
+		row.AttemptLabel = "Attempt " + strconv.Itoa(attempt)
+	} else if retried {
+		row.AttemptLabel = "Retried"
+	}
 }
 
 func conformaScenario(name string) (string, bool) {

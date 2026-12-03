@@ -34,6 +34,7 @@ type (
 		} `json:"check_suite"`
 	}
 	commitStatus struct {
+		ID          int64  `json:"id"`
 		Context     string `json:"context"`
 		State       string `json:"state"`
 		URL         string `json:"target_url"`
@@ -52,6 +53,7 @@ type (
 		SHA        string `json:"head_sha"`
 		Event      string `json:"event"`
 		Ref        string `json:"head_branch"`
+		Attempt    int    `json:"run_attempt"`
 		Status     string
 	}
 )
@@ -73,13 +75,18 @@ func (status commitStatus) check(token string) release.Check {
 }
 
 func (c *Client) readCommitCheckRuns(ctx context.Context, repo, sha string) ([]commitCheckRun, error) {
+	return c.listCommitCheckRuns(ctx, repo, sha, "latest")
+}
+
+func (c *Client) listCommitCheckRuns(ctx context.Context, repo, sha, filter string) ([]commitCheckRun, error) {
 	var runs []commitCheckRun
 	for page := 1; page <= maxPages; page++ {
 		var response struct {
 			Total int              `json:"total_count"`
 			Runs  []commitCheckRun `json:"check_runs"`
 		}
-		endpoint := fmt.Sprintf("%s/commits/%s/check-runs?per_page=100&page=%d", repoPath(repo), segment(sha), page)
+		endpoint := fmt.Sprintf("%s/commits/%s/check-runs?filter=%s&per_page=100&page=%d",
+			repoPath(repo), segment(sha), filter, page)
 		if err := c.get(ctx, endpoint, &response); err != nil {
 			return runs, err
 		}
@@ -151,7 +158,13 @@ func (c *Client) ReadTagChecks(ctx context.Context, target release.Target) (rele
 	result.SHA = sha
 	base := "https://github.com/" + target.Repo
 	result.Evidence.URL = base + "/commit/" + segment(sha) + "/checks"
-	runs, checkErr := c.readCommitCheckRuns(ctx, target.Repo, sha)
+	_, _, _, finalTag := release.Version(target.Tag)
+	finalTag = finalTag && target.Repo == "stackrox/stackrox"
+	filter := "latest"
+	if finalTag {
+		filter = "all"
+	}
+	runs, checkErr := c.listCommitCheckRuns(ctx, target.Repo, sha, filter)
 	statuses, statusErr := c.readCommitStatuses(ctx, target.Repo, sha)
 	var workflows map[int64]workflowRun
 	var workflowErr error
@@ -168,6 +181,9 @@ func (c *Client) ReadTagChecks(ctx context.Context, target release.Target) (rele
 	}
 	result.Evidence.Known = result.Evidence.Error == ""
 	result.Checks = c.validationChecks(runs, statuses, workflows, sha, base, result.Evidence.URL)
+	if finalTag {
+		c.attachWorkflowAttempts(ctx, target, result.Checks, workflows)
+	}
 	for _, workflow := range workflows {
 		path, _, _ := strings.Cut(workflow.Path, "@")
 		if path == ".github/workflows/scan-image-vulnerabilities.yaml" && workflow.Event == "push" &&
@@ -181,9 +197,10 @@ func (c *Client) ReadTagChecks(ctx context.Context, target release.Target) (rele
 func (c *Client) validationChecks(runs []commitCheckRun, statuses []commitStatus, workflows map[int64]workflowRun, sha, base, checksURL string) []release.ValidationCheck {
 	type checkKey struct {
 		name, app, event, ref string
-		scope                 int64
+		scope, appID          int64
 	}
 	latest := make(map[checkKey]release.ValidationCheck, len(runs))
+	earlierFailures := make(map[checkKey]int64)
 	names := make(map[string]bool, len(runs))
 	for _, run := range runs {
 		if run.Name == "" || (run.HeadSHA != "" && run.HeadSHA != sha) {
@@ -196,7 +213,7 @@ func (c *Client) validationChecks(runs []commitCheckRun, statuses []commitStatus
 			check.ConformaReported = strings.Contains(run.Output.Text, "/logs/verify") &&
 				(strings.Contains(run.Output.Text, "success(es)") || strings.Contains(run.Output.Text, "failure(s)") || strings.Contains(run.Output.Text, "warning(s)"))
 		}
-		key := checkKey{name: run.Name, app: check.App, scope: run.Suite.ID}
+		key := checkKey{name: run.Name, app: check.App, scope: run.Suite.ID, appID: run.App.ID}
 		if workflow := workflows[run.Suite.ID]; check.App == "github-actions" && workflow.ID > 0 {
 			check.Event, check.Ref = workflow.Event, workflow.Ref
 			check.WorkflowName = workflow.Name
@@ -211,9 +228,14 @@ func (c *Client) validationChecks(runs []commitCheckRun, statuses []commitStatus
 		if old, ok := latest[key]; !ok || old.ID < check.ID {
 			latest[key] = check
 		}
+		if run.Suite.ID > 0 && check.Result() == release.No &&
+			(earlierFailures[key] == 0 || check.ID < earlierFailures[key]) {
+			earlierFailures[key] = check.ID
+		}
 	}
 	checks := make([]release.ValidationCheck, 0, len(latest)+len(statuses))
-	for _, check := range latest {
+	for key, check := range latest {
+		check.Retried = earlierFailures[key] > 0 && earlierFailures[key] < check.ID
 		checks = append(checks, check)
 	}
 	for _, status := range statuses {
@@ -221,7 +243,7 @@ func (c *Client) validationChecks(runs []commitCheckRun, statuses []commitStatus
 			continue
 		}
 		names[status.Context] = true
-		checks = append(checks, release.ValidationCheck{Check: status.check(c.token)})
+		checks = append(checks, release.ValidationCheck{Check: status.check(c.token), StatusID: status.ID})
 	}
 	slices.SortFunc(checks, func(a, b release.ValidationCheck) int {
 		if a.Name != b.Name {

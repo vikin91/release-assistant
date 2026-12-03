@@ -460,6 +460,13 @@ body { display: grid; grid-template: auto 1fr / 248px minmax(0, 1fr); min-height
 .rc-validation-checks thead th:nth-child(3) { width: 27%; }
 .rc-validation-checks th[scope="row"] { font-weight: 400; }
 .rc-validation-checks .rc-row-links { margin-top: 0; }
+.final-check-help { margin: .25rem 0; font-size: .86rem; }
+.final-check-attempt { margin-inline-start: .25rem; color: var(--muted-foreground); }
+#final-release-validation .rc-row-links { align-items: center; gap: .35rem .75rem; }
+#final-release-validation .rc-validation-checks thead th:nth-child(3) { width: 22rem; }
+[data-check-review] { margin: 0; max-width: 100%; }
+[data-check-review] select { width: 15rem; max-width: 100%; }
+.final-check-feedback:not(:empty) { display: block; margin-top: .2rem; }
 
 thead th { @apply text-xs font-medium text-muted-foreground; }
 .pill:is(.yes, .good) { --badge-tone: var(--green); }

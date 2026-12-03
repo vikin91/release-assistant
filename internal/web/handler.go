@@ -64,6 +64,7 @@ func New(application Application) (http.Handler, error) {
 		"prCommentLabel":              func() string { return release.PRCommentLabel },
 		"manualRetryWarning":          func() string { return release.ManualRetryWarning },
 		"ciRetryDiagnostics":          ciRetryDiagnostics,
+		"finalCheckReviewOptions":     app.FinalCheckReviewOptions,
 		"konfluxRetryDiagnostics":     konfluxRetryDiagnostics,
 		"retryCommentPermissionLabel": func() string { return retryCommentPermissionLabel },
 		"pinVersion":                  pinVersion, "pinDiffers": pinDiffers,
@@ -260,6 +261,20 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 		s.sendQueue(w, r, profileID)
 		return
 	}
+	if kind == "review-final-check" && r.Header.Get("Accept") == "application/json" {
+		action, err := parseAction(r, release.Config{})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		action.ProfileID = profileID
+		if err := s.app.Apply(r.Context(), action); err != nil {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	page := s.makePage("", "", profileID, r.PostForm.Get("tab"), kind == "configure")
 	snapshot := page.Snapshot
 	current := snapshot.Config
@@ -325,6 +340,8 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 		}
 	case "refresh-rc":
 		destination += "#cut-rc"
+	case "review-final-check":
+		destination += "#final-release-validation"
 	case "find-pinning-pr":
 		destination = "/?tab=create-pinning-pr#pinning-pr-search"
 	case "refresh-images":
@@ -638,6 +655,11 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 		if form.Get("tab") != "acs-release" {
 			return a, fmt.Errorf("fetch tags from ACS Release")
 		}
+	case "review-final-check":
+		if form.Get("tab") != "acs-release" || a.Target.Tag == "" || !a.Target.Valid() || a.SHA == "" || a.ID == "" {
+			return a, fmt.Errorf("review requires the displayed final tag and check execution")
+		}
+		a.CheckReview = form.Get("review")
 	case "refresh-images":
 		if form.Get("tab") == "acs-release" && (!a.Target.Valid() || a.Target.Tag == "" || a.SHA == "") {
 			return a, fmt.Errorf("final image refresh requires the displayed tag and commit")
