@@ -36,7 +36,7 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 		return activityPanel(t, browser.getBody(t), "acs-release")
 	}
 	missing := panel()
-	for _, text := range []string{"ACS Release 5.0.1", "Fetch tags", "Data about images and CI check appears when the final tag 5.0.1 is found on release branch."} {
+	for _, text := range []string{"ACS Release 5.0.1", `<button type="submit">Fetch tags</button>`, "Data about images and CI check appears when the final tag 5.0.1 is found on release branch."} {
 		if !strings.Contains(missing, text) {
 			t.Errorf("missing tag page lacks %q", text)
 		}
@@ -58,6 +58,13 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 		if !strings.Contains(found, text) {
 			t.Errorf("final tag page lacks %q", text)
 		}
+	}
+	images := between(t, found, `id="final-release-images-panel"`, "</section>")
+	commit := strings.Index(images, "Open 5.0.1 commit")
+	fetch := strings.Index(images, ">Fetch tags</button>")
+	summary := strings.Index(images, "images are available.")
+	if commit < 0 || fetch <= commit || summary <= fetch || strings.Count(found, ">Fetch tags</button>") != 1 {
+		t.Fatal("expected one Fetch tags button between the commit link and image availability summary")
 	}
 	for _, text := range []string{"Cut RC", "Refresh RC", "candidate-commit", "RC smoke test"} {
 		if strings.Contains(found, text) {
