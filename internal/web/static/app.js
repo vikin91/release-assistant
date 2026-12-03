@@ -476,6 +476,7 @@ document.addEventListener("DOMContentLoaded", () => {
     const previous = select.dataset.savedReview || "to-do";
     form.setAttribute("aria-busy", "true");
     select.disabled = true;
+    feedback.classList.remove("error-text");
     feedback.textContent = "Saving…";
     try {
       const response = await fetch(form.action, {
@@ -486,6 +487,7 @@ document.addEventListener("DOMContentLoaded", () => {
       feedback.textContent = "Saved";
     } catch {
       select.value = previous;
+      feedback.classList.add("error-text");
       feedback.textContent = "Could not save this decision. Refresh and try again.";
     } finally {
       form.removeAttribute("aria-busy");
@@ -587,6 +589,19 @@ document.addEventListener("DOMContentLoaded", () => {
   let dashboardRefreshing = false;
   let dashboardTimer;
   let lastUpdated = "";
+  const relativeTime = new Intl.RelativeTimeFormat("en", { numeric: "always" });
+  const updateFinalCheckSyncAge = () => {
+    if (activeTab !== "acs-release" || document.hidden) return;
+    const time = document.getElementById("final-check-sync-age");
+    if (!time) return;
+    const seconds = Math.max(0, Math.floor((Date.now() - Date.parse(time.getAttribute("datetime"))) / 1000));
+    const age = seconds < 60 ? relativeTime.format(-seconds, "second")
+      : seconds < 3600 ? relativeTime.format(-Math.floor(seconds / 60), "minute")
+        : relativeTime.format(-Math.floor(seconds / 3600), "hour");
+    if (time.textContent !== age) time.textContent = age;
+  };
+  window.setInterval(updateFinalCheckSyncAge, 1000);
+  updateFinalCheckSyncAge();
   const refreshDashboard = async () => {
     if (dashboardRefreshing) return;
     dashboardRefreshing = true;
@@ -609,6 +624,7 @@ document.addEventListener("DOMContentLoaded", () => {
       patch(document.querySelector("header"), incoming.querySelector("header"));
       patch(dashboard, nextDashboard);
       activateTab(activeTab);
+      updateFinalCheckSyncAge();
       filterRetests();
       if (active && active.isConnected && document.activeElement !== active) active.focus({ preventScroll: true });
       window.scrollTo(scrollX, scrollY);

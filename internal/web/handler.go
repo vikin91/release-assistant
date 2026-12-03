@@ -81,11 +81,12 @@ func New(application Application) (http.Handler, error) {
 		"tagChoiceMin": func() int { return app.MinTagChoiceLimit },
 		"tagChoiceMax": func() int { return app.MaxTagChoiceLimit },
 		"truth":        truthLabel, "when": formatTime, "quotaReset": quotaReset, "url": safeURL,
-		"checkAge": formatCheckAge,
-		"imageAge": formatImageAge,
-		"prAge":    formatPRAge,
-		"readWait": formatReadWait,
-		"activity": activityText, "commentURL": commentURL, "profilePage": profilePageURL,
+		"checkAge":     formatCheckAge,
+		"checkSyncAge": formatCheckSyncAge,
+		"imageAge":     formatImageAge,
+		"prAge":        formatPRAge,
+		"readWait":     formatReadWait,
+		"activity":     activityText, "commentURL": commentURL, "profilePage": profilePageURL,
 		"profileAction": func(id string) string {
 			if id == "" {
 				return "/action"

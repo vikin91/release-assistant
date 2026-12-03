@@ -2,12 +2,30 @@ package web
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"release-assistant/internal/release"
 )
+
+func formatCheckSyncAge(at time.Time) string {
+	age := max(time.Since(at), 0)
+	unit, name := time.Second, "second"
+	switch {
+	case age >= time.Hour:
+		unit, name = time.Hour, "hour"
+	case age >= time.Minute:
+		unit, name = time.Minute, "minute"
+	}
+	n := age / unit
+	if n != 1 {
+		name += "s"
+	}
+	return fmt.Sprintf("%d %s ago", n, name)
+}
 
 type rcValidationRow struct {
 	Key, Name, WorkflowName, Status, Class, URL, LinkLabel string

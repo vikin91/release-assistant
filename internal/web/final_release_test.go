@@ -18,7 +18,8 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 	evidence := release.Evidence{Known: true, At: time.Now()}
 	application := &fakeApplication{snapshot: app.Snapshot{
 		Config: config, Generation: 7, CanReviewFinalChecks: true,
-		FinalCheckReviews: map[string]string{"check:12": "external"},
+		FinalCheckReviews:   map[string]string{"check:12": "external"},
+		FinalChecksSyncedAt: time.Now().Add(-75 * time.Second),
 		Repositories: []release.Repository{{Source: config.ACS(), Candidate: release.Candidate{
 			Target: release.Target{Repo: final.Repo, Tag: final.Tag + "-rc.4"}, SHA: "candidate-commit", Evidence: evidence,
 		}}},
@@ -82,10 +83,16 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 	for _, text := range []string{
 		"Passing checks are hidden.", "Review decisions are local notes", "Each retry starts a new review at To do.",
 		"<option value=\"external\" selected>External issue</option>", ">Attempt 2</span>", ">Retried</span>",
+		"Last synced with GitHub <time", ">1 minute ago</time>",
 	} {
 		if !strings.Contains(validation, text) {
 			t.Errorf("final validation lacks %q", text)
 		}
+	}
+	application.snapshot.FinalChecksSyncedAt = time.Time{}
+	if current := panel(); !strings.Contains(current, "Waiting for the first successful GitHub check sync.") ||
+		strings.Contains(current, "Last synced with GitHub") {
+		t.Fatal("the validation table claims a sync before GitHub returns its first result")
 	}
 	response := browser.post(url.Values{"kind": {"fetch-acs-tags"}, "tab": {"acs-release"}, "generation": {"7"}})
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/?tab=acs-release" ||

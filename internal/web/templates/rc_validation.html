@@ -18,6 +18,11 @@
       <label class="check disabled-control"><input type="checkbox" disabled> {{retryCommentPermissionLabel}}</label>
     {{end}}{{end}}
     {{if .RC.ValidationRows}}{{template "rc-validation-status" .}}{{end}}
+    {{if $final}}
+      <p class="muted final-check-help">
+        {{with .Snapshot.FinalChecksSyncedAt}}{{if not .IsZero}}Last synced with GitHub <time id="final-check-sync-age" datetime="{{.Format "2006-01-02T15:04:05Z07:00"}}">{{checkSyncAge .}}</time>.{{else}}Waiting for the first successful GitHub check sync.{{end}}{{end}}
+      </p>
+    {{end}}
     <div class="component-image-table-scroll" role="region" aria-label="{{.RC.ValidationTitle}} checks" tabindex="0">
       <table class="rc-validation-checks" aria-labelledby="{{.RC.ValidationID}}-heading">
         <thead><tr><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
@@ -25,7 +30,10 @@
           {{$reviews := finalCheckReviewOptions}}
           {{range .RC.ValidationRows}}
             <tr data-live-key="{{$.RC.ValidationID}}:{{.Key}}">
-              <th scope="row">{{if .WorkflowName}}{{.WorkflowName}} / {{end}}{{.Name}}{{with .AttemptLabel}} <span class="pill final-check-attempt">{{.}}</span>{{end}}</th>
+              <th scope="row">{{if $final}}
+                {{$name := .Name}}{{if .WorkflowName}}{{$name = printf "%s / %s" .WorkflowName .Name}}{{end}}
+                <span class="final-check-name"><span title="{{$name}}">{{$name}}</span>{{with .AttemptLabel}} <span class="pill final-check-attempt">{{.}}</span>{{end}}</span>
+              {{else}}{{if .WorkflowName}}{{.WorkflowName}} / {{end}}{{.Name}}{{end}}</th>
               <td><span class="pill component-image-status {{.Class}}">{{.Status}}</span></td>
               <td>
                 <div class="rc-row-links">

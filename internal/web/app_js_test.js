@@ -25,7 +25,7 @@ function makeDetails({ id = "", foldKey = "", open = false } = {}) {
   return emitter({ id, dataset: foldKey ? { foldKey } : {}, open, tagName: "DETAILS" });
 }
 
-function makePage({ sections = [], storage = new Map(), session = "session:1", hash = "", search, storageFails = false, activityLog, fetchActivity, livePage, fetchDashboard, fetchQueue, parseDashboard, clipboard, jumpToLatest } = {}) {
+function makePage({ sections = [], storage = new Map(), session = "session:1", hash = "", search, storageFails = false, activityLog, fetchActivity, livePage, fetchDashboard, fetchQueue, parseDashboard, clipboard, jumpToLatest, now = Date.now } = {}) {
   const byId = new Map(sections.filter((section) => section.id).map((section) => [section.id, section]));
   if (activityLog) {
     byId.set("activity-log", activityLog);
@@ -92,6 +92,7 @@ function makePage({ sections = [], storage = new Map(), session = "session:1", h
     start() {
       vm.runInNewContext(appSource, {
         document, window, AbortSignal, URLSearchParams,
+        Date: class extends Date { static now() { return now(); } },
         FormData: class {
           constructor(form) {
             return [...form.querySelectorAll('input[type="hidden"]'), ...form.querySelectorAll("select")]
@@ -558,6 +559,30 @@ test("saves final check decisions on selection and resets a replacement run", as
   const dashboard = page.document.getElementById("live-dashboard");
   assert.equal(dashboard.querySelector("select").value, "to-do");
   assert.notEqual(dashboard.querySelector("select"), select);
+});
+
+test("updates final check sync age as time passes and after a new observation", async () => {
+  const lastSync = Date.parse("2026-12-03T11:00:00Z");
+  let now = lastSync + 1000;
+  const pageAt = (at) => livePage({ activeTab: "acs-release", children: [
+    domNode("TIME", { id: "final-check-sync-age", datetime: new Date(at).toISOString() }),
+  ] });
+  const page = dashboardPage(pageAt(lastSync), { now: () => now });
+  page.start();
+  await new Promise(setImmediate);
+  const time = page.document.getElementById("final-check-sync-age");
+  assert.equal(time.textContent, "1 second ago");
+
+  now = lastSync + 60_000;
+  page.intervals[0]();
+  assert.equal(time.textContent, "1 minute ago");
+  now = lastSync + 7_200_000;
+  page.intervals[0]();
+  assert.equal(time.textContent, "2 hours ago");
+
+  page.updateTo(pageAt(now - 1000));
+  await page.timeouts.shift()();
+  assert.equal(time.textContent, "1 second ago");
 });
 
 test("keeps the queue search and row identities across a live refresh", async () => {

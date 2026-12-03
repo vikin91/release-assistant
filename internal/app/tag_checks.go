@@ -5,14 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"time"
 
 	"release-assistant/internal/release"
 )
 
 // tagCheckObservation binds a read, including a failed one, to the selection that requested it.
 type tagCheckObservation struct {
-	sha        string
-	validation release.Validation
+	sha          string
+	validation   release.Validation
+	lastSyncedAt time.Time
 }
 
 // tagCheckTarget returns the selected tag only while discovery verifies its commit.
@@ -55,6 +57,7 @@ func (s *Session) readSelectedTagChecks(ctx context.Context, generation, revisio
 		return nil
 	}
 	validation, err := reader.ReadTagChecks(ctx, target)
+	finishedAt := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	currentTarget, currentSHA := selected(s.repos[source.Name])
@@ -76,11 +79,16 @@ func (s *Session) readSelectedTagChecks(ctx context.Context, generation, revisio
 	}
 	previous := s.tagChecks[target]
 	var before checkActivity
+	var lastSyncedAt time.Time
 	if previous.sha == sha {
 		before = rcCheckActivity(previous.validation)
+		lastSyncedAt = previous.lastSyncedAt
+	}
+	if validation.Evidence.Fresh() {
+		lastSyncedAt = finishedAt
 	}
 	s.recordCheckChange(target, sha, before, rcCheckActivity(validation))
-	s.tagChecks[target] = tagCheckObservation{sha: sha, validation: validation}
+	s.tagChecks[target] = tagCheckObservation{sha: sha, validation: validation, lastSyncedAt: lastSyncedAt}
 	s.observeDashboardPlan(release.Plan{Target: target, SHA: sha, Validation: validation})
 	return err
 }

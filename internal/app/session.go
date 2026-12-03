@@ -57,6 +57,8 @@ type (
 		FinalImageError string
 		// FinalCheckReviews contains local review decisions for the verified final tag.
 		FinalCheckReviews map[string]string
+		// FinalChecksSyncedAt dates the most recent successful GitHub check read for the final tag.
+		FinalChecksSyncedAt time.Time
 		// CanReviewFinalChecks reports whether this release can save local decisions.
 		CanReviewFinalChecks bool
 		Plans                []release.Plan
@@ -729,6 +731,11 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	}
 	x.RCVulnerabilities = work.vulnerabilityReviews()
 	branch := work.repos["acs"]
+	if target, sha := branch.FinalRelease(); sha != "" {
+		if checks := work.tagChecks[target]; checks.sha == sha {
+			x.FinalChecksSyncedAt = checks.lastSyncedAt
+		}
+	}
 	x.VulnerabilityBranchSHA = vulnerabilityBranchSHA(branch)
 	if x.VulnerabilityBranchSHA != "" && x.VulnerabilityBranchSHA != branch.Candidate.SHA &&
 		work.branchVulnerabilities.SHA == x.VulnerabilityBranchSHA {

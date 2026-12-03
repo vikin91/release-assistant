@@ -93,6 +93,47 @@ func TestRCValidationSurvivesIndependentBuildRefresh(t *testing.T) {
 	}
 }
 
+func TestFinalCheckSyncAgeUsesLastSuccessfulReadForTheSameCommit(t *testing.T) {
+	s, f := newFixture()
+	config := configuration()
+	apply(t, s, Action{Kind: "configure", Config: config})
+	source := config.ACS()
+	repo := release.Repository{
+		Source:   source,
+		FinalTag: release.Tag{Name: config.Version, SHA: "final-commit", Belongs: release.Yes, Evidence: observed()},
+	}
+	s.repos[source.Name] = repo
+	var readErr error
+	s.discovery = tagCheckFixture{f, func(release.Target) (release.Validation, error) {
+		return release.Validation{SHA: repo.FinalTag.SHA, Evidence: observed()}, readErr
+	}}
+	refresh := func() error {
+		return s.readSelectedTagChecks(t.Context(), s.generation, s.workRevision, source, release.Repository.FinalRelease)
+	}
+	if err := refresh(); err != nil {
+		t.Fatal(err)
+	}
+	syncedAt := s.Snapshot().FinalChecksSyncedAt
+	if syncedAt.IsZero() {
+		t.Fatal("successful GitHub read did not publish its sync time")
+	}
+	readErr = errors.New("GitHub unavailable")
+	if err := refresh(); !errors.Is(err, readErr) {
+		t.Fatalf("failed read returned %v, want %v", err, readErr)
+	}
+	if got := s.Snapshot().FinalChecksSyncedAt; !got.Equal(syncedAt) {
+		t.Fatalf("failed read changed the last successful sync to %v", got)
+	}
+	repo.FinalTag.SHA = "moved-tag"
+	s.repos[source.Name] = repo
+	if err := refresh(); !errors.Is(err, readErr) {
+		t.Fatalf("failed read for the moved tag returned %v, want %v", err, readErr)
+	}
+	if got := s.Snapshot().FinalChecksSyncedAt; !got.IsZero() {
+		t.Fatalf("moved tag inherited the last sync for a different commit: %v", got)
+	}
+}
+
 func TestManualPRAndTagChecksKeepIndependentReports(t *testing.T) {
 	s, _, _ := rcFixture(t)
 	source := s.config.Components[0]
