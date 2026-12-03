@@ -336,7 +336,7 @@ func assessImages(a *Assessment, in Input, versions map[string]string) {
 	}
 	for _, image := range in.Inventory.Images {
 		if image.Component == "acs" {
-			status := assessObservedImage(image, in.Inventory.Versions["acs"], bindingProblem)
+			status := AssessObservedImage(image, in.Inventory.Versions["acs"], bindingProblem)
 			status.Required = false
 			a.Images = append(a.Images, status)
 			continue
@@ -348,7 +348,7 @@ func assessImages(a *Assessment, in Input, versions map[string]string) {
 				in.Inventory.Versions[image.Component] != versions[image.Component]) {
 				problem = "Public image results do not match the selected version."
 			}
-			a.Images = append(a.Images, assessObservedImage(image, selectedTag, problem))
+			a.Images = append(a.Images, AssessObservedImage(image, selectedTag, problem))
 			continue
 		}
 		if !configuredImage(in.Config.Components, image.Component, image.Family) {
@@ -360,7 +360,7 @@ func assessImages(a *Assessment, in Input, versions map[string]string) {
 		}
 	}
 	for _, image := range in.Inventory.ReleaseImages {
-		status := assessObservedImage(image, in.Inventory.Versions["acs"], bindingProblem)
+		status := AssessObservedImage(image, in.Inventory.Versions["acs"], bindingProblem)
 		status.Required = false
 		a.Images = append(a.Images, status)
 	}
@@ -403,7 +403,8 @@ func configuredImage(sources []Source, component, family string) bool {
 	return false
 }
 
-func assessObservedImage(image Image, selectedTag, globalProblem string) ImageStatus {
+// AssessObservedImage evaluates a registry result and any problem binding it to the tag.
+func AssessObservedImage(image Image, selectedTag, globalProblem string) ImageStatus {
 	status := ImageStatus{Image: image, SelectedTag: selectedTag}
 	switch {
 	case globalProblem != "":

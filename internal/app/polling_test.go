@@ -347,3 +347,56 @@ func TestRefreshRCRequestsDiscoveryBeforeTheNextInterval(t *testing.T) {
 		t.Fatalf("expected the RC discovery poll to finish, last request: %+v", last)
 	}
 }
+
+func TestFinalReleasePollsOnlyAfterTagDiscovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, f := newFixture()
+		config := configuration()
+		final := release.Target{Repo: config.ACS().Repo, Tag: config.Version}
+		setFinalTag := func(tag release.Tag) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			repo := f.repos["acs"]
+			repo.FinalTag = tag
+			f.repos["acs"] = repo
+		}
+		s.discovery = tagCheckFixture{f, func(target release.Target) (release.Validation, error) {
+			return release.Validation{SHA: "final-commit", Evidence: observed()}, nil
+		}}
+		s.planner = buildPollPlanner(func(_ context.Context, target release.Target) (release.Plan, error) {
+			if target != final {
+				t.Errorf("unexpected build target %s", target)
+			}
+			plan := release.Plan{Target: target, SHA: "final-commit", Evidence: observed()}
+			plan.Runs = []release.Run{{Job: "main-on-push", ID: "build-1", Eligible: true}}
+			plan.Proposals = []release.Proposal{{Target: target, SHA: plan.SHA, Job: "main-on-push", RunID: "build-1", Payload: "/retest main-on-push tag:" + final.Tag}}
+			return plan, nil
+		})
+		apply(t, s, Action{Kind: "configure", Config: config})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go s.Run(ctx)
+		synctest.Wait()
+		if got := s.Snapshot(); len(got.FinalImages) != 0 || len(got.Plans) != 0 {
+			t.Fatal("final evidence was loaded before the tag was discovered")
+		}
+		setFinalTag(release.Tag{Name: final.Tag, SHA: "final-commit", Belongs: release.Yes, Evidence: observed()})
+		time.Sleep(s.options.RefreshIntervals[ACSTags])
+		synctest.Wait()
+		got := s.Snapshot()
+		if len(got.FinalImages) == 0 || len(got.Inventory.ReleaseImages) != 0 ||
+			len(got.Plans) != 1 || got.Plans[0].Target != final || !got.Plans[0].Validation.Evidence.Fresh() {
+			t.Fatalf("final image and check evidence was not loaded independently: images=%v plans=%v", got.FinalImages, got.Plans)
+		}
+		if len(got.RetestQueue) != 1 || got.RetestQueue[0].Target != final {
+			t.Fatalf("final retry is missing from the queue: %+v", got.RetestQueue)
+		}
+
+		setFinalTag(release.Tag{Evidence: observed()})
+		apply(t, s, Action{Kind: "fetch-acs-tags", Generation: got.Generation})
+		synctest.Wait()
+		if got := s.Snapshot(); got.RCRefreshing || len(got.FinalImages)+len(got.Plans)+len(got.RetestQueue) != 0 {
+			t.Fatal("Fetch tags did not clear the evidence for the deleted tag")
+		}
+	})
+}

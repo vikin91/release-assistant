@@ -44,6 +44,7 @@ const (
 	pollRCVulnerabilities
 	pollManualComponentTags
 	pollBranchVulnerabilities
+	pollFinalImages
 
 	sourceReadLimit               = 80
 	defaultStartupSourceReadLimit = 240
@@ -125,8 +126,14 @@ func (s *Session) pollJobs(source release.Source) []pollJob {
 	}
 	identity := tag + ":" + sha
 	repo := s.repos[source.Name]
-	if _, verified := s.tagCheckTarget(repo); verified != "" {
-		jobs = append(jobs, pollJob{kind: pollTagChecks, setting: tagChecks, identity: identity})
+	final, finalSHA := repo.FinalRelease()
+	checkIdentity := identity
+	if finalSHA != "" {
+		checkIdentity += "/" + final.Tag + ":" + finalSHA
+		jobs = append(jobs, pollJob{kind: pollFinalImages, setting: ReleaseImages, identity: final.Tag + ":" + finalSHA})
+	}
+	if _, verified := s.tagCheckTarget(repo); verified != "" || finalSHA != "" {
+		jobs = append(jobs, pollJob{kind: pollTagChecks, setting: tagChecks, identity: checkIdentity})
 	}
 	if _, ok := s.discovery.(componentTagRangeReader); ok {
 		span := s.componentTagSpan(repo)
@@ -138,8 +145,8 @@ func (s *Session) pollJobs(source release.Source) []pollJob {
 	if _, ok := s.discovery.(rcVulnerabilityReader); ok && acs && sha != "" {
 		jobs = append(jobs, pollJob{kind: pollRCVulnerabilities, setting: tagChecks, identity: identity})
 	}
-	if tag != "" || tracked {
-		jobs = append(jobs, pollJob{kind: pollBuilds, setting: KonfluxBuilds, identity: identity})
+	if tag != "" || tracked || finalSHA != "" {
+		jobs = append(jobs, pollJob{kind: pollBuilds, setting: KonfluxBuilds, identity: checkIdentity})
 	}
 	if acs {
 		var images strings.Builder
@@ -202,7 +209,7 @@ func (s *Session) monitor(ctx context.Context, generation uint64, source release
 		var due []pollJob
 		var next time.Time
 		for _, job := range s.pollJobs(source) {
-			if (job.kind == pollImages) != imagesOnly || (job.kind == pollTags && source.Name != "acs") {
+			if (job.kind == pollImages || job.kind == pollFinalImages) != imagesOnly || (job.kind == pollTags && source.Name != "acs") {
 				continue
 			}
 			record := s.polls[job.id(source)]
@@ -269,6 +276,7 @@ var pollReadNames = [...]string{
 	pollComponentTagHistory:   "Commits after component tag",
 	pollRCVulnerabilities:     "RC vulnerability reports",
 	pollBranchVulnerabilities: "Branch tip vulnerability reports",
+	pollFinalImages:           "Final release images",
 }
 
 func (s *Session) fetchPoll(ctx context.Context, generation, revision uint64, source release.Source, job pollJob) error {
@@ -324,6 +332,8 @@ func (s *Session) fetchPoll(ctx context.Context, generation, revision uint64, so
 		force := job.imageRefresh > s.polls[pollID{source.Repo, pollImages}].imageRefresh
 		s.mu.Unlock()
 		return s.refreshImagesScoped(ctx, generation, false, ready, true, force)
+	case pollFinalImages:
+		return s.refreshFinalImages(ctx, generation, revision, source, job)
 	}
 	return s.refresh(ctx, generation, source, true, work)
 }

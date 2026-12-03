@@ -118,6 +118,12 @@ func mergeDiscovery(old, latest release.Repository, request DiscoveryRequest) re
 		}
 	}
 	if request.Source.Name == "acs" {
+		if !request.Reads(ReadRC) {
+			latest.FinalTag = old.FinalTag
+			if latest.Head != old.Head {
+				latest.FinalTag.Evidence.Known = false
+			}
+		}
 		switch {
 		case request.Reads(ReadRC):
 			// A tag refresh cannot replace PR associations for an identical commit range.

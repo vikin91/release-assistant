@@ -32,6 +32,9 @@ func (s *releaseWork) manualRetryHeads(repo release.Repository, requireFresh boo
 	if target, sha := s.tagCheckTarget(repo); sha != "" {
 		heads[target] = sha
 	}
+	if target, sha := repo.FinalRelease(); sha != "" {
+		heads[target] = sha
+	}
 	return heads
 }
 

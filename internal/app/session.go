@@ -52,9 +52,12 @@ type (
 		Choices                release.Choices
 		Repositories           []release.Repository
 		Inventory              release.Inventory
-		Plans                  []release.Plan
-		ManualRetries          []release.ManualRetryReport
-		RCVulnerabilities      []release.RCVulnerabilities
+		// FinalImages and FinalImageError hold registry observations for the final ACS tag.
+		FinalImages       []release.Image
+		FinalImageError   string
+		Plans             []release.Plan
+		ManualRetries     []release.ManualRetryReport
+		RCVulnerabilities []release.RCVulnerabilities
 		// VulnerabilityBranchSHA is the verified branch commit used by the review.
 		VulnerabilityBranchSHA string
 		// BranchVulnerabilities holds scan evidence for the current untagged tip.
@@ -164,7 +167,7 @@ type (
 		repos           map[string]release.Repository
 		plans           map[release.Target]release.Plan
 		prRefreshHeads  map[release.Target]string
-		tagChecks       map[string]tagCheckObservation
+		tagChecks       map[release.Target]tagCheckObservation
 		manualRetries   map[release.Target]release.ManualRetryReport
 		prRetryChecks   map[release.Target]PRRetryCheck
 		prListRefreshes map[string]PRListRefresh
@@ -173,6 +176,8 @@ type (
 		retestLog       []RetestDecision
 		nextRetestID    uint64
 		inventory       release.Inventory
+		finalImages     []release.Image
+		finalImageError string
 		imageRefresh    uint64
 		rcRefresh       uint64
 		imageReads      int
@@ -263,7 +268,7 @@ func newReleaseWork() *releaseWork {
 		prRetryChecks:   map[release.Target]PRRetryCheck{},
 		prListRefreshes: map[string]PRListRefresh{},
 		pendingPRChecks: map[release.Target]bool{},
-		tagChecks:       make(map[string]tagCheckObservation),
+		tagChecks:       make(map[release.Target]tagCheckObservation),
 		confirmedSHAs:   map[string]string{},
 		pendingTags:     map[string]savedComponentTag{},
 		tagInitialized:  map[string]bool{},
@@ -358,7 +363,7 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 		return s.requestComponentTagAction(a)
 	case "refresh-prs":
 		return s.requestPRListRefresh(a.Component)
-	case "refresh-rc":
+	case "refresh-rc", "fetch-acs-tags":
 		if err := s.config.Validate(); err != nil {
 			return err
 		}
@@ -601,13 +606,14 @@ func (s *Session) archiveTag(component, repo string) {
 	s.dispatcher.Ignore(target, true)
 	delete(s.plans, target)
 	delete(s.manualRetries, target)
-	delete(s.tagChecks, component)
+	delete(s.tagChecks, target)
 	delete(s.componentTagHistory, component)
 }
 
 // selectComponentTag schedules checks and builds for the selected commit.
 func (s *Session) selectComponentTag(source release.Source, tag, sha string) {
 	if s.choices.Tags[source.Name] != tag || s.confirmedSHAs[source.Name] != sha {
+		delete(s.tagChecks, release.Target{Repo: source.Repo, Tag: s.choices.Tags[source.Name]})
 		for _, kind := range []pollKind{pollTagChecks, pollBuilds} {
 			delete(s.polls, pollID{source.Repo, kind})
 		}
@@ -654,6 +660,9 @@ func (s *Session) bulkPRTargets(source release.Source, choice release.Choice) ma
 }
 
 func (s *Session) hasTarget(t release.Target) bool {
+	if final, _ := s.repos["acs"].FinalRelease(); final == t && t.Valid() {
+		return true
+	}
 	for _, r := range s.repos {
 		for _, p := range r.PRs {
 			if p.Target == t {
@@ -795,6 +804,8 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 	x.Inventory.Versions = maps.Clone(work.inventory.Versions)
 	x.Inventory.Images = slices.Clone(work.inventory.Images)
 	x.Inventory.ReleaseImages = slices.Clone(work.inventory.ReleaseImages)
+	x.FinalImages = slices.Clone(work.finalImages)
+	x.FinalImageError = work.finalImageError
 	s.applyDashboard(&x, work, profileID)
 	slices.SortFunc(x.Repositories, func(a, b release.Repository) int {
 		if a.Source.Name < b.Source.Name {
@@ -1159,12 +1170,15 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			candidateChanged := old.Candidate.Target != r.Candidate.Target || old.Candidate.SHA != r.Candidate.SHA
 			if candidateChanged {
 				s.clearRCPlan()
-				delete(s.tagChecks, source.Name)
+				delete(s.tagChecks, old.Candidate.Target)
 				s.inventory.ReleaseImages = nil
 				delete(s.inventory.Versions, "acs")
 			}
 			if candidateChanged || old.Candidate.Evidence.Fresh() != r.Candidate.Evidence.Fresh() {
 				s.wakePolls()
+			}
+			if request.Reads(ReadRC) || old.Head != r.Head {
+				s.observeFinalTag(old, r)
 			}
 		}
 		s.repos[source.Name] = r
@@ -1281,6 +1295,10 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 	if work.plans && includeRC {
 		targets = append(targets, rc.Target)
 	}
+	final, finalSHA := r.FinalRelease()
+	if work.plans && finalSHA != "" {
+		targets = append(targets, final)
+	}
 	s.prioritizeNewPRs(targets)
 	s.mu.Unlock()
 	if work.images && (includeRC || !earlyComponentImages) {
@@ -1301,7 +1319,7 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			continue
 		}
 		readPlan := s.planKonflux
-		if isRC && !work.scheduled {
+		if (isRC || target == final) && !work.scheduled {
 			readPlan = s.readRCPlan
 		}
 		plan, err := readPlan(ctx, target)
@@ -1331,18 +1349,32 @@ func (s *Session) refresh(ctx context.Context, generation uint64, source release
 			}
 		}
 		s.recordReadResult(target, "checks", message, "build results for "+consoleRevision(target, plan.SHA))
-		if isRC {
+		if isRC || target == final {
 			current := s.repos["acs"].Candidate
-			if revision == s.workRevision && s.rcReady() && current.Target == target && current.SHA == rc.SHA {
-				if plan.SHA != "" && plan.SHA != rc.SHA {
+			verified := s.rcReady() && current.Target == target && current.SHA == rc.SHA
+			expected := rc.SHA
+			if !isRC {
+				currentTarget, currentSHA := s.repos["acs"].FinalRelease()
+				verified = currentTarget == target && currentSHA == finalSHA
+				expected = finalSHA
+			}
+			if revision == s.workRevision && verified {
+				if plan.SHA != "" && plan.SHA != expected {
 					plan = release.Plan{Target: target, Evidence: release.Evidence{
-						At: plan.Evidence.At, Error: "The RC tag changed during this refresh.",
+						At: plan.Evidence.At, Error: "The tag changed during this refresh.",
 					}}
 				}
 				if err != nil && plan.Evidence.Error == "" {
 					plan.Evidence.Error = message
 				}
-				s.observeRCPlan(target, plan)
+				if isRC {
+					s.observeRCPlan(target, plan)
+				} else {
+					if plan.SHA == "" {
+						plan.SHA, plan.Runs, plan.Proposals = expected, nil, nil
+					}
+					s.observeACSTagPlan(target, expected, plan)
+				}
 				s.drain()
 			}
 			s.mu.Unlock()

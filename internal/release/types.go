@@ -115,8 +115,10 @@ type (
 		Source Source
 		// Candidate is populated only for the ACS release branch.
 		Candidate Candidate
-		Head      string
-		PRs       []PR
+		// FinalTag records discovery of the configured final ACS tag on the release branch.
+		FinalTag Tag
+		Head     string
+		PRs      []PR
 		// PRListEvidence records whether GitHub returned the full list of open PRs for the branch.
 		PRListEvidence Evidence
 		Tags           []Tag
@@ -360,6 +362,16 @@ func (c Config) Validate() error {
 
 // ACS returns the configured StackRox release source.
 func (c Config) ACS() Source { return Source{Name: "acs", Repo: "stackrox/stackrox", Branch: c.Branch} }
+
+// FinalRelease returns the final ACS target only while its tag and ancestry are verified.
+func (r Repository) FinalRelease() (Target, string) {
+	tag := r.FinalTag
+	target := Target{Repo: r.Source.Repo, Tag: tag.Name}
+	if r.Source.Name == "acs" && tag.Name != "" && target.Valid() && tag.Belongs == Yes && tag.Evidence.Fresh() && tag.SHA != "" {
+		return target, tag.SHA
+	}
+	return Target{}, ""
+}
 
 // String gives a stable display and map key representation.
 func (t Target) String() string {

@@ -58,10 +58,10 @@ func refreshSections() []refreshSection {
 			{Fields: []refreshField{
 				{app.ACSPRs, "ACS release PRs", "Find PRs targeting the ACS release branch. Update each PR’s state to open, merged, or closed."},
 				{app.ACSPRChecks, "ACS PR checks", "Refresh GitHub CI results for tracked ACS PRs."},
-				{app.ACSTags, "ACS tags", "Find ACS release tags, including rc.0, rc.1, and later candidates. Resolve their commit SHAs."},
-				{app.ACSTagChecks, "ACS tag checks", "Refresh GitHub CI results for the current release candidate. Check each new candidate immediately."},
+				{app.ACSTags, "ACS tags", "Find release candidate and final tags on the ACS release branch."},
+				{app.ACSTagChecks, "ACS tag checks", "Refresh GitHub CI results for the current release candidate and final tag. Check newly discovered tags immediately."},
 				{app.KonfluxBuilds, "Konflux builds", "Refresh Konflux build status for tracked component and ACS PRs and tags."},
-				{app.ReleaseImages, "Release images", "Check Quay for images for selected component tags and the current ACS release candidate."},
+				{app.ReleaseImages, "Release images", "Check Quay for images for selected component tags, the current ACS release candidate, and the final tag."},
 			}},
 		}},
 	}

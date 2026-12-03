@@ -25,22 +25,24 @@ type (
 	}
 )
 
-// readCandidate resolves the release tags and verifies the highest reachable RC.
-func (c *Client) readCandidate(ctx context.Context, req app.DiscoveryRequest, head string) (release.Candidate, []release.Tag, error) {
+// readCandidate resolves the patch tags and verifies the final release and highest reachable RC.
+func (c *Client) readCandidate(ctx context.Context, req app.DiscoveryRequest, head string) (release.Candidate, release.Tag, []release.Tag, error) {
 	if _, _, _, ok := release.Version(req.Version); !ok {
-		return release.Candidate{}, nil, nil
+		return release.Candidate{}, release.Tag{}, nil, nil
 	}
 	cycle := &discoveryCycle{reads: map[string]cachedRead{}, limit: maxDiscoveryRequests, remaining: maxDiscoveryRequests}
 	ctx = context.WithValue(ctx, discoveryCycleKey{}, cycle)
 	base := repoPath(req.Source.Repo)
 	tags, err := c.candidateTags(ctx, base, strings.TrimPrefix(req.Version, "v"))
 	if err != nil {
-		return release.Candidate{Evidence: release.Evidence{At: time.Now(), Error: requestProblem(err)}}, nil, err
+		evidence := release.Evidence{At: time.Now(), Error: requestProblem(err)}
+		return release.Candidate{Evidence: evidence}, release.Tag{Evidence: evidence}, nil, err
 	}
 	rc := release.Candidate{Evidence: release.Evidence{Known: true, At: time.Now()}}
 	if head == "" {
 		rc.Evidence.Error = "The release branch head is unavailable."
 	}
+	final := release.Tag{Evidence: rc.Evidence}
 	var inventory []release.Tag
 	var inventoryErr error
 	for _, ref := range tags {
@@ -53,7 +55,20 @@ func (c *Client) readCandidate(ctx context.Context, req app.DiscoveryRequest, he
 		}
 		// Refs are ordered by descending RC number. An unreadable higher RC
 		// prevents selecting a lower one until its ancestry can be verified.
-		if !ref.published && rc.Target.Tag == "" && rc.Evidence.Fresh() {
+		if ref.published {
+			if err == nil && head != "" {
+				_, tag.Belongs, err = c.compareCandidate(ctx, req, ref, tag.SHA, head)
+				if err != nil {
+					tag.Evidence.Error = requestProblem(err)
+					inventoryErr = errors.Join(inventoryErr, err)
+				}
+			} else if err == nil {
+				tag.Evidence.Error = "The release branch head is unavailable."
+			}
+			if final.Belongs != release.Yes && (tag.Belongs == release.Yes || final.Evidence.Error == "") {
+				final = tag
+			}
+		} else if rc.Target.Tag == "" && rc.Evidence.Fresh() {
 			if err != nil {
 				rc.Evidence = tag.Evidence
 			} else {
@@ -76,7 +91,7 @@ func (c *Client) readCandidate(ctx context.Context, req app.DiscoveryRequest, he
 		title := fmt.Sprintf("%s-rc.%d", strings.TrimPrefix(req.Version, "v"), rc.Number+1)
 		rc.NextMilestone = c.readRCMilestone(ctx, base, title)
 	}
-	return rc, inventory, inventoryErr
+	return rc, final, inventory, inventoryErr
 }
 
 func (c *Client) readRCMilestone(ctx context.Context, base, title string) release.Evidence {
@@ -118,7 +133,7 @@ func (c *Client) compareCandidate(ctx context.Context, req app.DiscoveryRequest,
 		return release.Candidate{}, "", err
 	}
 	ahead, belongs, err := comparison.branchAncestry()
-	if belongs != release.Yes {
+	if belongs != release.Yes || ref.published {
 		return release.Candidate{}, belongs, err
 	}
 	rc := release.Candidate{

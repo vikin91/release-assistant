@@ -86,6 +86,10 @@ func (f *browserFixture) Discover(ctx context.Context, r app.DiscoveryRequest) (
 				repository.Candidate.Target.Tag = "4.10.12-rc.1"
 				repository.Candidate.SHA, repository.Candidate.Number = "acs-rc1", 1
 			}
+			repository.FinalTag.Evidence = observation()
+			if f.step >= 5 {
+				repository.FinalTag = release.Tag{Name: strings.TrimPrefix(r.Version, "v"), SHA: repository.Head, Belongs: release.Yes, Evidence: observation()}
+			}
 		}
 		pr := release.PR{Target: release.Target{Repo: r.Source.Repo, PR: 201}, Title: "Fixture: ACS dependency backport", CommentLabel: true, Author: "mintmaker", URL: "https://example.com/pr201", SHA: "acs-pr-head", State: "open", Base: r.Source.Branch, Evidence: observation(), ChecksEvidence: observation(), Checks: []release.Check{{Name: "CI build", Status: "completed", Conclusion: "failure", Required: release.Yes}}}
 		pr.MergeState = "blocked"
@@ -176,6 +180,20 @@ func (f *browserFixture) PlanRetries(ctx context.Context, target release.Target)
 	return plan.RetryPlan(), err
 }
 
+func (f *browserFixture) ReadTagChecks(ctx context.Context, target release.Target) (release.Validation, error) {
+	plan, err := f.Plan(ctx, target)
+	if err != nil {
+		return release.Validation{}, err
+	}
+	validation := release.Validation{SHA: plan.SHA, Evidence: observation()}
+	if _, _, _, final := release.Version(target.Tag); final && target.Repo == "stackrox/stackrox" {
+		validation.Checks = []release.ValidationCheck{{Check: release.Check{
+			Name: "Fixture: final release smoke test", Status: "completed", Conclusion: "failure",
+		}}}
+	}
+	return validation, nil
+}
+
 func (f *browserFixture) Plan(_ context.Context, t release.Target) (release.Plan, error) {
 	f.mu.Lock()
 	step := f.step
@@ -184,6 +202,11 @@ func (f *browserFixture) Plan(_ context.Context, t release.Target) (release.Plan
 	if t.Tag != "" {
 		if t.Repo == "stackrox/stackrox" {
 			sha = "acs-tag"
+			if _, _, _, final := release.Version(t.Tag); final {
+				sha = "acs-next"
+			} else if t.Tag == "4.10.12-rc.1" {
+				sha = "acs-rc1"
+			}
 		} else if t.Tag == "0.4.8" {
 			sha = "fact-next"
 		} else if t.Repo == "stackrox/fact" {
@@ -408,7 +431,7 @@ func TestBrowserFixture(t *testing.T) {
 		}
 		f.mu.Lock()
 		defer f.mu.Unlock()
-		if _, err := fmt.Fprintf(w, `<!doctype html><title>Fixture controls</title><h1>Fixture observations, step %d</h1><p>Fake comments sent: %d. Fake pinning PRs created: %d. No external services are called.</p><p>Steps: 0 open PR; 1 merged with newer tag; 2 images present; 3 ACS branch version files updated; 4 ACS PR merged and later component PR.</p><a href="/">Open assistant</a><form method="post"><button name="action" value="advance">Advance fixture observations</button><button name="action" value="github-fail">Simulate GitHub failure</button><button name="action" value="github-recover">Restore GitHub</button><button name="action" value="pin-file">Simulate missing pin version file</button><button name="action" value="pin-recover">Restore branch pin files</button><button name="action" value="finish">Finish browser validation</button></form>`, f.step, f.writes, f.pinningPRs); err != nil {
+		if _, err := fmt.Fprintf(w, `<!doctype html><title>Fixture controls</title><h1>Fixture observations, step %d</h1><p>Fake comments sent: %d. Fake pinning PRs created: %d. No external services are called.</p><p>Steps: 0 open PR; 1 merged with newer tag; 2 images present; 3 ACS branch version files updated; 4 ACS PR merged and later component PR; 5 final ACS tag.</p><a href="/">Open assistant</a><form method="post"><button name="action" value="advance">Advance fixture observations</button><button name="action" value="github-fail">Simulate GitHub failure</button><button name="action" value="github-recover">Restore GitHub</button><button name="action" value="pin-file">Simulate missing pin version file</button><button name="action" value="pin-recover">Restore branch pin files</button><button name="action" value="finish">Finish browser validation</button></form>`, f.step, f.writes, f.pinningPRs); err != nil {
 			t.Errorf("write browser fixture controls: %v", err)
 		}
 	})

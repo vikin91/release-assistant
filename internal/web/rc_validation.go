@@ -59,6 +59,9 @@ func (p *pageModel) prepareRCValidation(plan release.Plan, runs map[string]relea
 
 	seenKonflux := make(map[string]bool)
 	for _, observed := range plan.Validation.Checks {
+		if p.Tab == "acs-release" && observed.Ref != "" && strings.TrimPrefix(observed.Ref, "refs/tags/") != plan.Target.Tag {
+			continue
+		}
 		check := observed.Check
 		job, prefixed := strings.CutPrefix(check.Name, "Red Hat Konflux / ")
 		if prefixed || strings.Contains(strings.ToLower(observed.App), "konflux") {

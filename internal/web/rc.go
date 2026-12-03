@@ -17,6 +17,8 @@ type (
 		Candidate                                  release.Candidate
 		CandidateCommitURL, ChecksURL, WorkflowURL string
 		CommitURL                                  string
+		ImagesID, ImagesTitle                      string
+		ValidationID, ValidationTitle              string
 		CutRCURL, CutRCBlocker                     string
 		Plan                                       *planModel
 		Permission                                 *tagModel
@@ -95,9 +97,8 @@ func (p *pageModel) prepareRC() {
 	target := p.RC.Candidate.Target
 	repoURL := "https://github.com/" + p.Snapshot.Config.ACS().Repo
 	p.RC.WorkflowURL = repoURL + "/actions/workflows/start-release.yml"
-	if target.Valid() && p.RC.Candidate.SHA != "" {
-		p.RC.CandidateCommitURL = repoURL + "/commit/" + url.PathEscape(p.RC.Candidate.SHA)
-	}
+	p.RC.ImagesID, p.RC.ImagesTitle = "release-images", "Release candidate image checks"
+	p.RC.ValidationID, p.RC.ValidationTitle = "rc-validation", "RC validation"
 	p.RC.CutRCURL, p.RC.CutRCBlocker = p.cutRCState()
 	assessment := p.Snapshot.Assessment
 	p.RC.ReadyForFirstRC = p.RC.Candidate.Evidence.Fresh() && target.Tag == "" &&
@@ -110,6 +111,28 @@ func (p *pageModel) prepareRC() {
 		p.TabStatuses["component-prs"].State == tabComplete &&
 		p.TabStatuses["component-releases"].State == tabComplete &&
 		p.TabStatuses["acs-prs"].State == tabComplete
+	p.prepareACSTag(target, p.RC.Candidate.SHA)
+}
+
+func (p *pageModel) prepareACSRelease(target release.Target, sha string) {
+	if sha == "" {
+		return
+	}
+	version := strings.TrimPrefix(p.Snapshot.Config.Version, "v")
+	p.RC.ImagesID, p.RC.ImagesTitle = "final-release-images", "ACS "+version+" images"
+	p.RC.ValidationID, p.RC.ValidationTitle = "final-release-validation", "ACS "+version+" validation"
+	observed := make([]imageModel, 0, len(p.Snapshot.FinalImages))
+	for _, image := range p.Snapshot.FinalImages {
+		observed = append(observed, newImageModel(release.AssessObservedImage(image, target.Tag, "")))
+	}
+	p.ReleaseImages = acsImageFields(version, target.Tag, observed)
+	p.prepareACSTag(target, sha)
+}
+
+func (p *pageModel) prepareACSTag(target release.Target, sha string) {
+	if target.Valid() && sha != "" {
+		p.RC.CandidateCommitURL = "https://github.com/" + target.Repo + "/commit/" + url.PathEscape(sha)
+	}
 	for _, group := range p.ReleaseImages.Groups {
 		for _, row := range group.Rows {
 			p.RC.ImageTotal += len(row.CI)
@@ -139,7 +162,7 @@ func (p *pageModel) prepareRC() {
 	p.RC.Diagnostics = konfluxRetryDiagnostics(plan)
 	p.RC.LookupTimedOut = strings.Contains(plan.Evidence.Error, "PipelineRun identity") &&
 		strings.Contains(plan.Evidence.Error, "context deadline exceeded")
-	if plan.SHA == "" || plan.SHA != p.RC.Candidate.SHA {
+	if plan.SHA == "" || plan.SHA != sha {
 		return
 	}
 
@@ -150,7 +173,7 @@ func (p *pageModel) prepareRC() {
 		p.RC.Permission = &tagModel{
 			Tag: release.Tag{Name: target.Tag, SHA: plan.SHA}, Repo: target.Repo,
 			Authority: group.Authority,
-			Tab:       p.Tab, CSRF: p.CSRF, Generation: p.Snapshot.Generation, GrantAnchor: "rc-validation",
+			Tab:       p.Tab, CSRF: p.CSRF, Generation: p.Snapshot.Generation, GrantAnchor: p.RC.ValidationID,
 		}
 	}
 	runs := make(map[string]release.Run, len(plan.Runs))

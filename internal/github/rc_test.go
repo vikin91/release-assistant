@@ -15,6 +15,7 @@ import (
 func TestDiscoverCandidateUsesHighestReachableRCAndLinksItsMergedPRs(t *testing.T) {
 	published := false
 	prDiscovery := false
+	finalComparison := "identical"
 	client := New("https://api.github.test", "", &http.Client{Transport: fakeTransport{handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch path := strings.TrimPrefix(r.URL.Path, "/repos/stackrox/stackrox"); path {
 		case "/branches/release-5.0":
@@ -35,6 +36,8 @@ func TestDiscoverCandidateUsesHighestReachableRCAndLinksItsMergedPRs(t *testing.
 			fmt.Fprint(w, `{"object":{"sha":"candidate","type":"commit"}}`)
 		case "/compare/wrong-branch...head":
 			fmt.Fprint(w, `{"status":"diverged"}`)
+		case "/compare/published...head":
+			fmt.Fprintf(w, `{"status":%q}`, finalComparison)
 		case "/compare/candidate...head":
 			fmt.Fprint(w, `{"status":"ahead","ahead_by":3,"commits":[{"sha":"first"},{"sha":"second"},{"sha":"changelog","commit":{"message":"Update changelog\n\nRelease notes"}}]}`)
 		case "/commits/first/pulls":
@@ -66,6 +69,10 @@ func TestDiscoverCandidateUsesHighestReachableRCAndLinksItsMergedPRs(t *testing.
 		},
 	})
 	rc := result.Candidate
+	final, finalSHA := result.FinalRelease()
+	if final.Tag != "5.0.1" || finalSHA != "published" {
+		t.Fatalf("unexpected final tag: %+v", result.FinalTag)
+	}
 	if err != nil || !published || !rc.PRsPending || !rc.Evidence.Fresh() || rc.Target.Tag != "v5.0.1-rc.10" || rc.Number != 10 || rc.SHA != "candidate" || rc.Ahead != 3 || rc.PRError != "" {
 		t.Fatalf("unexpected current candidate: %+v, err=%v", rc, err)
 	}
@@ -87,6 +94,11 @@ func TestDiscoverCandidateUsesHighestReachableRCAndLinksItsMergedPRs(t *testing.
 	wantCommit := release.CandidateCommit{SHA: "changelog", Subject: "Update changelog", URL: "https://github.com/stackrox/stackrox/commit/changelog"}
 	if len(rc.CommitsWithoutPR) != 1 || rc.CommitsWithoutPR[0] != wantCommit {
 		t.Fatalf("unexpected commits without a merged PR: %+v", rc.CommitsWithoutPR)
+	}
+	finalComparison = "diverged"
+	result, err = client.Discover(t.Context(), app.DiscoveryRequest{Source: result.Source, Version: "5.0.1", Scope: app.ReadRC})
+	if _, sha := result.FinalRelease(); err != nil || sha != "" || !result.FinalTag.Evidence.Fresh() || result.FinalTag.Belongs != release.No {
+		t.Fatalf("off-branch tag should be excluded with verified ancestry: final=%+v err=%v", result.FinalTag, err)
 	}
 }
 

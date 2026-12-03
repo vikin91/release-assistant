@@ -156,6 +156,13 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 	if model.Configured && rc.Target.Valid() && snapshot.RCImageWaitReason() == "" {
 		retryTargets[rc.Target] = true
 	}
+	if model.Configured {
+		for _, repo := range snapshot.Repositories {
+			if target, sha := repo.FinalRelease(); sha != "" {
+				retryTargets[target] = true
+			}
+		}
+	}
 	for _, source := range snapshot.Config.Components {
 		tag := snapshot.Choices.Tags[source.Name]
 		if tag == "" {
@@ -316,7 +323,7 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 		}
 	}
 	if model.Configured {
-		model.ReleaseImages = rcImageFields(snapshot, rcImages)
+		model.ReleaseImages = acsImageFields(snapshot.Config.Version, rc.Target.Tag, rcImages)
 	}
 	for _, plan := range snapshot.Plans {
 		if model.Configured && rc.Target.Valid() && plan.Target == rc.Target && rc.SHA != "" && plan.SHA == rc.SHA &&
@@ -337,8 +344,8 @@ func makePage(snapshot app.Snapshot, csrf, errText string) pageModel {
 	return model
 }
 
-// rcImageFields fills the version's catalog in display order, including cells without observations.
-func rcImageFields(snapshot app.Snapshot, observed []imageModel) componentImagesModel {
+// acsImageFields fills the version's catalog in display order, including cells without observations.
+func acsImageFields(version, tag string, observed []imageModel) componentImagesModel {
 	type slot struct{ name, family, namespace string }
 	bySlot := make(map[slot][]imageModel, len(observed))
 	for _, row := range observed {
@@ -346,8 +353,8 @@ func rcImageFields(snapshot app.Snapshot, observed []imageModel) componentImages
 		bySlot[key] = append(bySlot[key], row)
 	}
 	var fields componentImagesModel
-	major, _, _, _ := release.Version(snapshot.Config.Version)
-	tag := strings.TrimPrefix(snapshot.Candidate().Target.Tag, "v")
+	major, _, _, _ := release.Version(version)
+	tag = strings.TrimPrefix(tag, "v")
 	for _, image := range images.ExpectedRCImages(major, tag) {
 		field := newImageModel(release.ImageStatus{Image: image})
 		key := slot{field.Name, image.Family, field.Namespace}

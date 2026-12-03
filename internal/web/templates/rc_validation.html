@@ -1,24 +1,24 @@
 {{define "rc-validation"}}
-  <section class="panel" id="rc-validation" aria-labelledby="rc-validation-heading">
-    <h3 id="rc-validation-heading">RC validation</h3>
+  <section class="panel" id="{{.RC.ValidationID}}" aria-labelledby="{{.RC.ValidationID}}-heading">
+    <h3 id="{{.RC.ValidationID}}-heading">{{.RC.ValidationTitle}}</h3>
     {{if .RC.CommitURL}}
       <div class="control-row rc-links">
         <a aria-describedby="new-tab-description" href="{{url .RC.CommitURL}}" target="_blank" rel="noreferrer">Commit <code>{{.RC.Plan.Plan.SHA}}</code></a>
         <a aria-describedby="new-tab-description" href="{{url .RC.ChecksURL}}" target="_blank" rel="noreferrer">All checks on GitHub</a>
       </div>
     {{else}}
-      <p class="muted">Commit and check links · Waiting for verified RC build checks.</p>
+      <p class="muted">Commit and check links · Waiting for verified {{if eq .Tab "acs-rcs"}}RC {{end}}build checks.</p>
     {{end}}
     {{if .AutomaticRetryPermissions}}{{with .RC.Permission}}{{template "tag-comment-permission" .}}{{else}}
       <label class="check disabled-control"><input type="checkbox" disabled> {{retryCommentPermissionLabel}}</label>
     {{end}}{{end}}
     {{if .RC.ValidationRows}}{{template "rc-validation-status" .}}{{end}}
-    <div class="component-image-table-scroll" role="region" aria-label="RC validation checks" tabindex="0">
-      <table class="rc-validation-checks" aria-labelledby="rc-validation-heading">
+    <div class="component-image-table-scroll" role="region" aria-label="{{.RC.ValidationTitle}} checks" tabindex="0">
+      <table class="rc-validation-checks" aria-labelledby="{{.RC.ValidationID}}-heading">
         <thead><tr><th scope="col">Check</th><th scope="col">Status</th><th scope="col">Actions</th></tr></thead>
         <tbody>
           {{range .RC.ValidationRows}}
-            <tr data-live-key="rc-validation:{{.Key}}">
+            <tr data-live-key="{{$.RC.ValidationID}}:{{.Key}}">
               <th scope="row">{{if .WorkflowName}}{{.WorkflowName}} / {{end}}{{.Name}}</th>
               <td><span class="pill component-image-status {{.Class}}">{{.Status}}</span></td>
               <td>
@@ -34,6 +34,7 @@
         </tbody>
       </table>
     </div>
+    {{if eq .Tab "acs-release"}}{{range .ManualRetries}}{{template "manual-ci-instructions" .}}{{end}}{{end}}
   </section>
 {{end}}
 
@@ -42,14 +43,14 @@
       {{with .RC.Plan.Plan.Validation}}
         {{if .Evidence.Historical}}<p>{{template "historical-evidence" .Evidence}}</p>
         {{else if .Evidence.Error}}
-          <details class="rc-diagnostics" data-fold-key="rc-validation-diagnostics"><summary>Some check evidence is unavailable</summary><p>{{.Evidence.Error}}</p></details>
+          <details class="rc-diagnostics" data-fold-key="{{$.RC.ValidationID}}-diagnostics"><summary>Some check evidence is unavailable</summary><p>{{.Evidence.Error}}</p></details>
         {{else if not .Evidence.Fresh}}<p class="muted"><span class="pill">Pending</span> Waiting for GitHub check results.</p>
         {{else if not $.RC.ValidationObserved}}<p class="muted"><span class="pill">Pending</span> No validation checks have been reported for this commit yet.</p>
         {{else if not $.RC.ValidationRows}}<p class="muted">No failed, canceled, or running validation checks in the current results.</p>{{end}}
       {{end}}
     {{else if or .RC.Candidate.Evidence.Error (and .RC.Plan .RC.Plan.Plan.Evidence.Error)}}
-      <p class="muted"><span class="pill">Unavailable</span> The candidate commit checks are unavailable.</p>
+      <p class="muted"><span class="pill">Unavailable</span> The {{if eq .Tab "acs-rcs"}}candidate {{else}}tag {{end}}commit checks are unavailable.</p>
     {{else}}
-      <p class="muted"><span class="pill">Pending</span> {{with .Snapshot.RCImageWaitReason}}{{.}}{{else}}Waiting for RC build checks.{{end}}</p>
+      <p class="muted"><span class="pill">Pending</span> {{if eq .Tab "acs-rcs"}}{{with .Snapshot.RCImageWaitReason}}{{.}}{{else}}Waiting for RC build checks.{{end}}{{else}}Waiting for GitHub check results.{{end}}</p>
     {{end}}
 {{end}}

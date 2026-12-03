@@ -155,13 +155,14 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 	result.Source = source
 	readRC := source.Name == "acs" && req.Reads(app.ReadRC)
 	var rc release.Candidate
+	var finalTag release.Tag
 	var acsTags []release.Tag
 	var rcErr error
 	var rcRead sync.WaitGroup
 	if readRC && req.CandidateProgress != nil {
 		head := result.Head
 		rcRead.Go(func() {
-			rc, acsTags, rcErr = c.readCandidate(githubread.WithPriority(ctx, githubread.Tags, source.Repo), req, head)
+			rc, finalTag, acsTags, rcErr = c.readCandidate(githubread.WithPriority(ctx, githubread.Tags, source.Repo), req, head)
 		})
 	}
 	if req.Reads(app.ReadTags) {
@@ -339,11 +340,12 @@ func (c *Client) discover(ctx context.Context, req app.DiscoveryRequest, limit i
 	}
 	if readRC {
 		if req.CandidateProgress == nil {
-			rc, acsTags, rcErr = c.readCandidate(ctx, req, result.Head)
+			rc, finalTag, acsTags, rcErr = c.readCandidate(ctx, req, result.Head)
 		} else {
 			rcRead.Wait()
 		}
 		result.Candidate = rc
+		result.FinalTag = finalTag
 		if req.Scope != app.ReadAll {
 			result.Tags, result.TagsPending = acsTags, rcErr != nil
 			err = errors.Join(err, rcErr)

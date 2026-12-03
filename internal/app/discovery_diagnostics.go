@@ -22,6 +22,10 @@ func retainDiscoveryFailure(previous, latest release.Repository, cause error) re
 	retained.PRListEvidence = latest.PRListEvidence
 	if previous.Source.Name == "acs" || latest.Source.Name == "acs" {
 		retained.Candidate = latest.Candidate
+		retained.FinalTag = latest.FinalTag
+		if retained.FinalTag.Evidence.At.IsZero() {
+			retained.FinalTag.Evidence = evidence
+		}
 		if retained.Candidate.Evidence.At.IsZero() {
 			retained.Candidate.Evidence = evidence
 		}

@@ -26,7 +26,7 @@ func (s *Session) readRCPlan(ctx context.Context, target release.Target) (releas
 	read.Wait()
 	if validation.SHA != "" && plan.SHA != "" && validation.SHA != plan.SHA {
 		// A moved tag invalidates both the proposed retries and the combined view.
-		err := errors.New("the RC tag resolved to different commits during this refresh")
+		err := errors.New("the ACS tag resolved to different commits during this refresh")
 		return release.Plan{Target: target, Evidence: release.Evidence{At: plan.Evidence.At, Error: err.Error()}}, err
 	}
 	if plan.SHA == "" && validation.SHA != "" {
@@ -46,6 +46,20 @@ func (s *Session) clearRCPlan() {
 }
 
 func (s *Session) observeRCPlan(target release.Target, plan release.Plan) {
+	s.revalidateRCPlan()
+	sha := s.repos["acs"].Candidate.SHA
+	if s.rcReady() && plan.SHA != "" && plan.SHA == sha {
+		identity := release.Evidence{At: plan.Evidence.At, URL: plan.Evidence.URL, Known: true}
+		s.dispatcher.ObserveIdentity(dispatch.Identity{
+			Target: target, SHA: plan.SHA, Open: true, Evidence: identity,
+		})
+	} else if s.plans[target].SHA != "" {
+		s.dispatcher.ObserveIdentity(dispatch.Identity{Target: target})
+	}
+	s.observeACSTagPlan(target, sha, plan)
+}
+
+func (s *Session) observeACSTagPlan(target release.Target, sha string, plan release.Plan) {
 	plan.Target = target
 	previous := s.plans[target]
 	s.recordCheckChange(target, plan.Validation.SHA, rcCheckActivity(previous.Validation), rcCheckActivity(plan.Validation))
@@ -60,20 +74,11 @@ func (s *Session) observeRCPlan(target release.Target, plan release.Plan) {
 			return run.Eligible && run.ID == proposal.RunID && run.Job == proposal.Job
 		})
 	})
-	s.revalidateRCPlan()
-	if s.rcReady() && plan.SHA != "" && plan.SHA == s.repos["acs"].Candidate.SHA {
-		identity := release.Evidence{At: plan.Evidence.At, URL: plan.Evidence.URL, Known: true}
-		s.dispatcher.ObserveIdentity(dispatch.Identity{
-			Target: target, SHA: plan.SHA, Open: true, Evidence: identity,
-		})
-	} else if s.plans[target].SHA != "" {
-		s.dispatcher.ObserveIdentity(dispatch.Identity{Target: target})
-	}
 	s.recordStartFailures(previous, plan)
 	s.plans[target] = plan
 	displayPlan := plan
 	if displayPlan.SHA == "" {
-		displayPlan.SHA = s.repos["acs"].Candidate.SHA
+		displayPlan.SHA = sha
 	}
 	s.observeDashboardPlan(displayPlan)
 	s.dispatcher.ObservePlan(plan)

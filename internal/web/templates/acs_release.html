@@ -1,0 +1,36 @@
+{{define "acs-release"}}
+  {{$version := acsVersion .Snapshot.Config.Version}}
+  <div class="workflow-heading">
+    <h2 class="page-title">ACS Release {{$version}}</h2>
+    {{if not .ViewingInactive}}
+      <form method="post" action="{{profileAction .ProfileID}}" class="inline-form rc-links">
+        <input type="hidden" name="kind" value="fetch-acs-tags">
+        <input type="hidden" name="tab" value="acs-release">
+        <input type="hidden" name="csrf" value="{{.CSRF}}">
+        <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
+        <button type="submit"{{if .Snapshot.RCRefreshing}} disabled{{end}}>Fetch tags</button>
+        {{if .Snapshot.RCRefreshing}}<small class="muted" role="status">Checking GitHub…</small>{{end}}
+      </form>
+    {{end}}
+  </div>
+  {{if .RC.ImagesID}}
+    <section class="panel" id="final-release-images-panel" aria-labelledby="final-release-images-heading">
+      <h3 id="final-release-images-heading" class="section-summary">{{.RC.ImagesTitle}}
+        {{if .RC.KonfluxMissing}}
+          <span class="component-image-counts">{{.RC.KonfluxMissing}} Konflux {{if eq .RC.KonfluxMissing 1}}image{{else}}images{{end}} missing</span>
+        {{else if .ReleaseImages.Total}}{{template "image-counts" .ReleaseImages}}{{else}}<span class="component-image-counts">Pending registry checks</span>{{end}}
+      </h3>
+      <div class="control-row rc-links">
+        <a aria-describedby="new-tab-description" href="{{url .RC.CandidateCommitURL}}" target="_blank" rel="noreferrer">Open {{$version}} commit</a>
+        {{if .RC.ChecksURL}}<a aria-describedby="new-tab-description" href="{{url .RC.ChecksURL}}" target="_blank" rel="noreferrer">View tag checks</a>{{end}}
+      </div>
+      {{with .Snapshot.FinalImageError}}<p class="muted">Unable to load image checks. {{.}}</p>{{end}}
+      {{template "acs-image-summary" .}}
+      {{template "acs-image-results" .}}
+    </section>
+    {{template "rc-validation" .}}
+  {{else}}
+    {{with .ACS}}{{with .FinalTag.Evidence.Error}}<p class="muted">Unable to verify the final tag. {{.}}</p>{{end}}{{end}}
+    <p class="muted">Data about images and CI check appears when the final tag {{$version}} is found on release branch.</p>
+  {{end}}
+{{end}}

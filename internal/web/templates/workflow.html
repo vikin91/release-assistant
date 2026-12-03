@@ -1,5 +1,5 @@
 {{define "workflow-tab"}}
-  {{if eq .Tab "create-pinning-pr"}}{{template "create-pinning-pr" .}}{{else}}
+  {{if eq .Tab "create-pinning-pr"}}{{template "create-pinning-pr" .}}{{else if eq .Tab "acs-release"}}{{template "acs-release" .}}{{else}}
   {{$component := prComponent .Tab}}
   <div class="workflow-heading">
     <p class="eyebrow">{{tabStep .Tab}}</p><h2 class="page-title">{{tabTitle .Tab}}</h2>

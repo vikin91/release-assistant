@@ -1,0 +1,75 @@
+package web
+
+import (
+	"net/http"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"release-assistant/internal/app"
+	"release-assistant/internal/release"
+)
+
+func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
+	config := validACS5Config()
+	final := release.Target{Repo: config.ACS().Repo, Tag: config.Version}
+	evidence := release.Evidence{Known: true, At: time.Now()}
+	application := &fakeApplication{snapshot: app.Snapshot{
+		Config: config, Generation: 7,
+		Repositories: []release.Repository{{Source: config.ACS(), Candidate: release.Candidate{
+			Target: release.Target{Repo: final.Repo, Tag: final.Tag + "-rc.4"}, SHA: "candidate-commit", Evidence: evidence,
+		}}},
+		Plans: []release.Plan{{Target: final, SHA: "final-commit", Validation: release.Validation{
+			SHA: "final-commit", Evidence: evidence, Checks: []release.ValidationCheck{
+				{Ref: "5.0.1", Check: release.Check{Name: "Final tag smoke test", Status: "completed", Conclusion: "failure"}},
+				{Ref: "5.0.1-rc.4", Check: release.Check{Name: "RC smoke test", Status: "completed", Conclusion: "failure"}},
+			},
+		}}},
+		FinalImages: []release.Image{{
+			Component: "acs", Family: "ci", Name: "main", Reference: "quay.io/rhacs-eng/release-main:5.0.1",
+			Present: release.Yes, Evidence: evidence,
+		}},
+	}}
+	browser := newBrowser(t, application)
+	panel := func() string {
+		return activityPanel(t, browser.getBody(t), "acs-release")
+	}
+	missing := panel()
+	for _, text := range []string{"ACS Release 5.0.1", "Fetch tags", "Data about images and CI check appears when the final tag 5.0.1 is found on release branch."} {
+		if !strings.Contains(missing, text) {
+			t.Errorf("missing tag page lacks %q", text)
+		}
+	}
+	for _, text := range []string{"5.0.1 images", "5.0.1 validation", "Final tag smoke test"} {
+		if strings.Contains(missing, text) {
+			t.Errorf("missing tag page shows %q", text)
+		}
+	}
+	application.snapshot.Repositories[0].FinalTag = release.Tag{Name: final.Tag, SHA: "final-commit", Belongs: release.Yes, Evidence: evidence}
+	body := browser.getBody(t)
+	rcLink := strings.Index(body, `id="tab-acs-rcs"`)
+	finalLink := strings.Index(body, `id="tab-acs-release"`)
+	if rcLink < 0 || finalLink < rcLink {
+		t.Fatal("ACS Release should follow ACS RCs in the sidebar")
+	}
+	found := activityPanel(t, body, "acs-release")
+	for _, text := range []string{"ACS 5.0.1 images", "ACS 5.0.1 validation", "quay.io/rhacs-eng/release-main:5.0.1", "Final tag smoke test", "/commit/final-commit/checks"} {
+		if !strings.Contains(found, text) {
+			t.Errorf("final tag page lacks %q", text)
+		}
+	}
+	for _, text := range []string{"Cut RC", "Refresh RC", "candidate-commit", "RC smoke test"} {
+		if strings.Contains(found, text) {
+			t.Errorf("final tag page shows RC content %q", text)
+		}
+	}
+	if strings.Contains(activityPanel(t, body, "acs-rcs"), "Final tag smoke test") {
+		t.Fatal("final validation leaked into the RC panel")
+	}
+	response := browser.post(url.Values{"kind": {"fetch-acs-tags"}, "tab": {"acs-release"}, "generation": {"7"}})
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/?tab=acs-release" ||
+		len(application.actions) != 1 || application.actions[0].Kind != "fetch-acs-tags" {
+		t.Fatalf("Fetch tags returned %d, Location %q, actions %+v", response.Code, response.Header().Get("Location"), application.actions)
+	}
+}

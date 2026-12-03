@@ -63,6 +63,9 @@ func (s *Session) retestTargets() map[release.Target]retestTarget {
 		if target, sha := s.tagCheckTarget(repo); sha != "" {
 			targets[target] = retestTarget{sha: sha}
 		}
+		if target, sha := repo.FinalRelease(); sha != "" {
+			targets[target] = retestTarget{sha: sha}
+		}
 		addPR := func(pr release.PR) {
 			if s.choices.PRs[pr.Target] == release.Included && pr.State == "open" && !pr.Merged &&
 				pr.Base == repo.Source.Branch && pr.SHA != "" {

@@ -11,7 +11,6 @@ import (
 
 // tagCheckObservation binds a read, including a failed one, to the selection that requested it.
 type tagCheckObservation struct {
-	target     release.Target
 	sha        string
 	validation release.Validation
 }
@@ -36,17 +35,20 @@ func (s *releaseWork) tagCheckTarget(repo release.Repository) (release.Target, s
 }
 
 func (s *Session) refreshTagChecks(ctx context.Context, generation, revision uint64, source release.Source) error {
-	err := s.readSelectedTagChecks(ctx, generation, revision, source)
+	err := s.readSelectedTagChecks(ctx, generation, revision, source, s.tagCheckTarget)
+	if source.Name == "acs" {
+		err = errors.Join(err, s.readSelectedTagChecks(ctx, generation, revision, source, release.Repository.FinalRelease))
+	}
 	return errors.Join(err, s.readManualRetries(ctx, generation, revision, source, ReadTags))
 }
 
-func (s *Session) readSelectedTagChecks(ctx context.Context, generation, revision uint64, source release.Source) error {
+func (s *Session) readSelectedTagChecks(ctx context.Context, generation, revision uint64, source release.Source, selected func(release.Repository) (release.Target, string)) error {
 	reader, ok := s.discovery.(TagCheckReader)
 	if !ok {
 		return nil
 	}
 	s.mu.Lock()
-	target, sha := s.tagCheckTarget(s.repos[source.Name])
+	target, sha := selected(s.repos[source.Name])
 	current := generation == s.generation && revision == s.workRevision
 	s.mu.Unlock()
 	if !current || sha == "" {
@@ -55,7 +57,7 @@ func (s *Session) readSelectedTagChecks(ctx context.Context, generation, revisio
 	validation, err := reader.ReadTagChecks(ctx, target)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	currentTarget, currentSHA := s.tagCheckTarget(s.repos[source.Name])
+	currentTarget, currentSHA := selected(s.repos[source.Name])
 	if generation != s.generation || revision != s.workRevision || canceled(ctx) || target != currentTarget || sha != currentSHA {
 		return nil
 	}
@@ -72,13 +74,13 @@ func (s *Session) readSelectedTagChecks(ctx context.Context, generation, revisio
 			validation.Evidence.Error = err.Error()
 		}
 	}
-	previous := s.tagChecks[source.Name]
+	previous := s.tagChecks[target]
 	var before checkActivity
-	if previous.target == target && previous.sha == sha {
+	if previous.sha == sha {
 		before = rcCheckActivity(previous.validation)
 	}
 	s.recordCheckChange(target, sha, before, rcCheckActivity(validation))
-	s.tagChecks[source.Name] = tagCheckObservation{target: target, sha: sha, validation: validation}
+	s.tagChecks[target] = tagCheckObservation{sha: sha, validation: validation}
 	s.observeDashboardPlan(release.Plan{Target: target, SHA: sha, Validation: validation})
 	return err
 }
@@ -87,14 +89,10 @@ func (s *Session) readSelectedTagChecks(ctx context.Context, generation, revisio
 // The joined plans are display data. The dispatcher receives only the planner's original evidence.
 func (s *releaseWork) plansForDisplay() []release.Plan {
 	plans := maps.Clone(s.plans)
-	for source, observed := range s.tagChecks {
-		repo := s.repos[source]
-		target, sha := s.tagCheckTarget(repo)
-		if source == "acs" {
-			target, sha = repo.Candidate.Target, repo.Candidate.SHA
-		}
-		if observed.target != target || observed.sha != sha {
-			continue
+	join := func(target release.Target, sha string) {
+		observed, ok := s.tagChecks[target]
+		if !ok || observed.sha != sha {
+			return
 		}
 		plan := plans[target]
 		if plan.SHA != "" && plan.SHA != sha {
@@ -102,6 +100,14 @@ func (s *releaseWork) plansForDisplay() []release.Plan {
 		}
 		plan.Target, plan.SHA, plan.Validation = target, sha, observed.validation
 		plans[target] = plan
+	}
+	for _, repo := range s.repos {
+		if repo.Source.Name == "acs" {
+			join(repo.Candidate.Target, repo.Candidate.SHA)
+			join(repo.FinalRelease())
+		} else {
+			join(s.tagCheckTarget(repo))
+		}
 	}
 	copies := make([]release.Plan, 0, len(plans))
 	for _, plan := range plans {

@@ -26,7 +26,7 @@ func (s *Session) refreshRCVulnerabilities(ctx context.Context, generation, revi
 	previous := release.PreviousCandidate(repo)
 	current := generation == s.generation && revision == s.workRevision && s.rcReady()
 	currentCache, previousCache := s.rcVulnerabilities[candidate.Target], s.rcVulnerabilities[previous.Target]
-	validation := s.tagChecks["acs"].validation
+	validation := s.tagChecks[candidate.Target].validation
 	registry := slices.Clone(s.inventory.ReleaseImages)
 	registryTag := s.inventory.Versions["acs"]
 	s.mu.Unlock()

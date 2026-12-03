@@ -70,6 +70,7 @@ func New(application Application) (http.Handler, error) {
 		"tabPage": tabPage, "tabTitle": tabTitle, "tabHelp": tabHelp, "tabStep": tabStep,
 		"prComponent": prComponent, "manualPinningCommand": manualPinningCommand,
 		"manualPinningUpdateCommand": manualPinningUpdateCommand, "trimSpace": strings.TrimSpace,
+		"acsVersion": func(version string) string { return strings.TrimPrefix(version, "v") },
 		"tabLink": func(page pageModel, tab, label string) any {
 			return struct {
 				Page       pageModel
@@ -629,6 +630,10 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 	case "refresh-rc":
 		if form.Get("tab") != "acs-rcs" {
 			return a, fmt.Errorf("refresh RC from ACS RCs")
+		}
+	case "fetch-acs-tags":
+		if form.Get("tab") != "acs-release" {
+			return a, fmt.Errorf("fetch tags from ACS Release")
 		}
 	case "refresh-images":
 	case "fetch-tag-names", "verify-recent-tags":

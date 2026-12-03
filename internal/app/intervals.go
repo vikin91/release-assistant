@@ -34,7 +34,7 @@ const (
 	ACSPRChecks RefreshKey = "acs_pr_checks"
 	// ACSTags controls discovery of ACS release tags.
 	ACSTags RefreshKey = "acs_tags"
-	// ACSTagChecks controls GitHub checks for the current ACS release candidate.
+	// ACSTagChecks controls GitHub checks for the current ACS candidate and final release.
 	ACSTagChecks RefreshKey = "acs_tag_checks"
 	// KonfluxBuilds controls build status reads for tracked component and ACS targets.
 	KonfluxBuilds RefreshKey = "konflux_builds"

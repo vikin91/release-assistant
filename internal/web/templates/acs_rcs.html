@@ -59,6 +59,16 @@
       {{end}}
       {{if and (not .RC.CutRCURL) .RC.ReadyForFirstRC}}<p>The release branch is ready for RC.0. <a aria-describedby="new-tab-description" href="{{url .RC.WorkflowURL}}" target="_blank" rel="noreferrer">Open release workflow</a></p>{{end}}
       {{if and .RC.Candidate.Target.Valid (not .Snapshot.RCImageWaitReason)}}
+        {{template "acs-image-summary" .}}
+      {{end}}
+      {{template "refresh-images" .}}
+      {{template "acs-image-results" .}}
+    </div>
+  </section>
+  {{template "rc-validation" .}}
+{{end}}
+
+{{define "acs-image-summary"}}
         {{if and .RC.ImageTotal .ReleaseImages.Total}}
           <div class="rc-summary">
             <span>{{.RC.ImagesAvailable}} out of {{.RC.ImageTotal}} images are available.</span>
@@ -75,21 +85,24 @@
             {{end}}
           {{end}}
         {{else if and .RC.Plan .RC.Plan.Plan.Evidence.Error}}
-          <p>Unable to verify the RC build checks.</p>
+          <p>Unable to verify the {{if eq .Tab "acs-rcs"}}RC {{end}}build checks.</p>
         {{end}}
-        {{if not .ReleaseImages.Total}}<p class="muted">Waiting for RC image check results.</p>{{end}}
-      {{end}}
-      {{template "refresh-images" .}}
+        {{if not .ReleaseImages.Total}}<p class="muted">Waiting for {{if eq .Tab "acs-rcs"}}RC {{end}}image check results.</p>{{end}}
+{{end}}
+
+{{define "acs-image-results"}}
       {{with .ReleaseImages}}
-        {{if .Groups}}{{template "rc-image-table" .Groups}}{{end}}
+        {{if .Groups}}{{template "rc-image-table" $}}{{end}}
         {{if .Other}}{{template "image-results" .Other}}{{end}}
       {{end}}
       {{with .RC.Plan}}
         {{template "last-verified-builds" .Plan.Runs}}
       {{end}}
       {{if or .RC.LookupTimedOut .RC.UnverifiedJobs .RC.Diagnostics}}
-      <section class="rc-diagnostics" aria-labelledby="rc-build-diagnostics-heading">
-        <h4 id="rc-build-diagnostics-heading">Build check diagnostics</h4>
+      {{$heading := "rc-build-diagnostics-heading"}}
+      {{if eq .Tab "acs-release"}}{{$heading = "final-release-build-diagnostics-heading"}}{{end}}
+      <section class="rc-diagnostics" aria-labelledby="{{$heading}}">
+        <h4 id="{{$heading}}">Build check diagnostics</h4>
         {{with .RC.UnverifiedJobs}}<p>{{len .}} {{if $.ReleaseImages.Total}}additional {{end}}{{if eq (len .) 1}}job{{else}}jobs{{end}} could not be verified</p>{{end}}
         {{if .RC.LookupTimedOut}}<p class="muted">A Konflux lookup timed out while verifying build checks.</p>{{end}}
         {{with .RC.UnverifiedJobs}}<ol>{{range .}}<li><code>{{.Job}}</code>{{if url .URL}} · <a aria-describedby="new-tab-description" href="{{url .URL}}" target="_blank" rel="noreferrer">Open check in Konflux</a>{{end}}</li>{{end}}</ol>{{end}}
@@ -98,14 +111,11 @@
       {{else}}
         <p class="rc-diagnostics muted">No problems to report</p>
       {{end}}
-    </div>
-  </section>
-  {{template "rc-validation" .}}
 {{end}}
 
 {{define "rc-image-table"}}
-  <div class="component-image-table-scroll" role="region" aria-label="Release candidate image checks" tabindex="0">
-    <table class="rc-image-table" aria-labelledby="release-images-heading">
+  <div class="component-image-table-scroll" role="region" aria-label="{{.RC.ImagesTitle}}" tabindex="0">
+    <table class="rc-image-table" aria-labelledby="{{.RC.ImagesID}}-heading">
       <colgroup><col class="rc-image-name"><col><col><col class="rc-image-build"><col><col class="rc-image-time"></colgroup>
       <thead><tr>
         <th scope="col">Image</th>
@@ -115,7 +125,7 @@
         <th scope="col">Konflux image</th>
         <th scope="col" title="Latest registry check attempt for this row">Last checked</th>
       </tr></thead>
-      {{range .}}
+      {{range .ReleaseImages.Groups}}
         <tbody>
           {{range .Rows}}
             <tr>

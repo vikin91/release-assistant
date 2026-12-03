@@ -12,7 +12,7 @@ func validTab(tab string) string {
 		return tab
 	}
 	switch tab {
-	case "component-releases", "create-pinning-pr", "acs-prs", "acs-rcs", "rc-vulnerabilities", "activity", "retest-queue", "settings", "app-settings":
+	case "component-releases", "create-pinning-pr", "acs-prs", "acs-rcs", "acs-release", "rc-vulnerabilities", "activity", "retest-queue", "settings", "app-settings":
 		return tab
 	default:
 		return "component-prs"
@@ -49,7 +49,7 @@ func (p pageModel) ReleasePhaseTabs() []string {
 	if p.HasVulnerabilityReview() {
 		tabs = append(tabs, "rc-vulnerabilities")
 	}
-	return tabs
+	return append(tabs, "acs-release")
 }
 
 func (p pageModel) availableTab(tab string) string {
@@ -81,6 +81,8 @@ func tabTitle(tab string) string {
 		return "ACS PRs"
 	case "acs-rcs":
 		return "ACS RCs"
+	case "acs-release":
+		return "ACS Release"
 	case "rc-vulnerabilities":
 		return "Vulnerability review"
 	case "collector-prs":
@@ -135,6 +137,11 @@ func tabPage(page pageModel, tab string) pageModel {
 	}
 	page.Repos = repos
 	acsRepo := page.Snapshot.Config.ACS().Repo
+	var final release.Target
+	var finalSHA string
+	if page.ACS != nil && tab == "acs-release" {
+		final, finalSHA = page.ACS.FinalRelease()
+	}
 	matchesTarget := func(target release.Target) bool {
 		if component != "" {
 			return target.PR > 0 && slices.ContainsFunc(repos, func(repo repoModel) bool {
@@ -148,6 +155,8 @@ func tabPage(page pageModel, tab string) pageModel {
 			return target.PR > 0 && target.Repo == acsRepo
 		case "acs-rcs":
 			return target == page.Snapshot.Candidate().Target
+		case "acs-release":
+			return finalSHA != "" && target == final
 		default:
 			return false
 		}
@@ -174,6 +183,8 @@ func tabPage(page pageModel, tab string) pageModel {
 	switch tab {
 	case "acs-rcs":
 		page.prepareRC()
+	case "acs-release":
+		page.prepareACSRelease(final, finalSHA)
 	case "component-prs":
 		page.ComponentPRNotice = page.Snapshot.Assessment.ComponentPRPreparation()
 	}
