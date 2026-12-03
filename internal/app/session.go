@@ -100,6 +100,8 @@ type (
 		RCRefreshing bool
 		// ImagesRefreshing keeps the dashboard updating while registry results arrive.
 		ImagesRefreshing bool
+		// FinalImagesRefreshing reports a pending registry refresh for the final ACS tag.
+		FinalImagesRefreshing bool
 		// Monitoring reports whether this snapshot comes from the active release.
 		Monitoring bool
 		// PinningPreview reflects the current tags and branch pins.
@@ -176,8 +178,6 @@ type (
 		retestLog       []RetestDecision
 		nextRetestID    uint64
 		inventory       release.Inventory
-		finalImages     []release.Image
-		finalImageError string
 		imageRefresh    uint64
 		rcRefresh       uint64
 		imageReads      int
@@ -190,6 +190,10 @@ type (
 		errorText       string
 		history         []Cycle
 		resumedAt       time.Time
+
+		finalImages       []release.Image
+		finalImageError   string
+		finalImageRefresh uint64
 
 		componentTagHistory   map[string]componentTagHistory
 		componentTagNames     map[string]ComponentTagNames
@@ -378,7 +382,15 @@ func (s *Session) Apply(ctx context.Context, a Action) error {
 		if err := s.config.Validate(); err != nil {
 			return err
 		}
-		s.imageRefresh++
+		if a.Target != (release.Target{}) || a.SHA != "" {
+			target, sha := s.repos["acs"].FinalRelease()
+			if sha == "" || target != a.Target || sha != a.SHA {
+				return fmt.Errorf("the displayed final tag is no longer verified at that commit")
+			}
+			s.finalImageRefresh++
+		} else {
+			s.imageRefresh++
+		}
 		s.wakePolls()
 		return nil
 	case "configure":
@@ -727,6 +739,9 @@ func (s *Session) profileSnapshot(work *releaseWork, active bool, profileID stri
 		rcJob := s.tagPollJob(c.ACS())
 		x.RCRefreshing = work.polls[rcJob.id(c.ACS())].identity != rcJob.identity
 		x.ImagesRefreshing = work.imageReads > 0 || work.imageRefresh > work.polls[pollID{c.ACS().Repo, pollImages}].imageRefresh
+		if _, sha := branch.FinalRelease(); sha != "" {
+			x.FinalImagesRefreshing = work.finalImageRefresh > work.polls[pollID{c.ACS().Repo, pollFinalImages}].imageRefresh
+		}
 		x.ComponentTagActions = make(map[string]string, len(work.componentTagActions))
 		for name, action := range work.componentTagActions {
 			x.ComponentTagActions[name] = action.kind

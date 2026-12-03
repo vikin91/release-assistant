@@ -41,7 +41,7 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 			t.Errorf("missing tag page lacks %q", text)
 		}
 	}
-	for _, text := range []string{"5.0.1 images", "5.0.1 validation", "Final tag smoke test"} {
+	for _, text := range []string{"5.0.1 images", "5.0.1 validation", "Final tag smoke test", "Refresh images"} {
 		if strings.Contains(missing, text) {
 			t.Errorf("missing tag page shows %q", text)
 		}
@@ -78,5 +78,16 @@ func TestACSReleaseShowsEvidenceOnlyForTheVerifiedFinalTag(t *testing.T) {
 	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/?tab=acs-release" ||
 		len(application.actions) != 1 || application.actions[0].Kind != "fetch-acs-tags" {
 		t.Fatalf("Fetch tags returned %d, Location %q, actions %+v", response.Code, response.Header().Get("Location"), application.actions)
+	}
+	form := formContaining(t, images, `name="kind" value="refresh-images"`)
+	response = browser.post(url.Values{
+		"kind": {"refresh-images"}, "tab": {formInputValue(t, form, "tab")},
+		"generation": {formInputValue(t, form, "generation")}, "repo": {formInputValue(t, form, "repo")},
+		"tag": {formInputValue(t, form, "tag")}, "sha": {formInputValue(t, form, "sha")},
+	})
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/?tab=acs-release#final-release-images-panel" ||
+		len(application.actions) != 2 || application.actions[1].Kind != "refresh-images" ||
+		application.actions[1].Target != final || application.actions[1].SHA != "final-commit" {
+		t.Fatalf("Refresh images returned %d, Location %q, actions %+v", response.Code, response.Header().Get("Location"), application.actions)
 	}
 }

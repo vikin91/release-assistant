@@ -328,9 +328,12 @@ func (s *server) post(w http.ResponseWriter, r *http.Request) {
 	case "find-pinning-pr":
 		destination = "/?tab=create-pinning-pr#pinning-pr-search"
 	case "refresh-images":
-		if r.PostForm.Get("tab") == "acs-rcs" {
+		switch r.PostForm.Get("tab") {
+		case "acs-rcs":
 			destination += "#release-images"
-		} else {
+		case "acs-release":
+			destination += "#final-release-images-panel"
+		default:
 			destination += "#component-images-panel"
 		}
 	case "fetch-tag-names", "verify-recent-tags", "select-fetched-tag":
@@ -636,6 +639,9 @@ func parseAction(r *http.Request, current release.Config) (app.Action, error) {
 			return a, fmt.Errorf("fetch tags from ACS Release")
 		}
 	case "refresh-images":
+		if form.Get("tab") == "acs-release" && (!a.Target.Valid() || a.Target.Tag == "" || a.SHA == "") {
+			return a, fmt.Errorf("final image refresh requires the displayed tag and commit")
+		}
 	case "fetch-tag-names", "verify-recent-tags":
 		a.Component = form.Get("component")
 		if form.Get("tab") != "component-releases" || !slices.ContainsFunc(current.Components, func(source release.Source) bool {

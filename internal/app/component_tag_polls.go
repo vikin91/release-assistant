@@ -65,7 +65,7 @@ func (s *Session) nextComponentTagPoll(generation uint64, sources []release.Sour
 		}
 		record := s.polls[candidate.id(source)]
 		at := record.next(s.options.RefreshIntervals[candidate.setting], s.startupUntil)
-		if record.due(candidate.identity, now, at) {
+		if record.due(candidate, now, at) {
 			if selected.Repo == "" || (job.kind != pollManualComponentTags && turnBefore(source.Name, selected.Name, lastSource)) {
 				selected, job = source, candidate
 			}

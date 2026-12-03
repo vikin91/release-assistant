@@ -103,6 +103,52 @@ func TestImageRefreshShowsSavedRowsUntilEachRegistryResult(t *testing.T) {
 	}
 }
 
+func TestFinalImageRefreshForcesARegistryReadForTheVerifiedTag(t *testing.T) {
+	s, f := newFixture()
+	config := configuration()
+	source := config.ACS()
+	apply(t, s, Action{Kind: "configure", Config: config})
+	repo := f.repos[source.Name]
+	repo.FinalTag = release.Tag{Name: config.Version, SHA: "final-commit", Belongs: release.Yes, Evidence: observed()}
+	s.repos[source.Name] = repo
+
+	var reads int
+	s.images = progressiveImageReader{fixture: f, inspect: func(force bool, _ func(release.Inventory)) (release.Inventory, error) {
+		reads++
+		if !force {
+			t.Error("final tag discovery and a manual refresh should both bypass cached registry results")
+		}
+		return release.Inventory{}, nil
+	}}
+	for _, job := range s.pollJobs(source) {
+		switch job.kind {
+		case pollImages:
+			s.polls[job.id(source)] = pollRecord{identity: job.identity, finished: time.Now()}
+		case pollFinalImages:
+			s.runPoll(t.Context(), s.generation, s.workRevision, source, job)
+		}
+	}
+
+	target, sha := repo.FinalRelease()
+	action := Action{Kind: "refresh-images", Target: target, SHA: "old-commit", Generation: s.generation}
+	if err := s.Apply(t.Context(), action); err == nil || s.Snapshot().FinalImagesRefreshing {
+		t.Fatal("a stale commit should not schedule a final image refresh")
+	}
+	action.SHA = sha
+	apply(t, s, action)
+	if snapshot := s.Snapshot(); !snapshot.FinalImagesRefreshing || snapshot.ImagesRefreshing {
+		t.Fatal("only the final images should have a pending refresh")
+	}
+	for _, job := range s.pollJobs(source) {
+		if job.kind == pollFinalImages || job.kind == pollImages {
+			s.runPoll(t.Context(), s.generation, s.workRevision, source, job)
+		}
+	}
+	if reads != 2 || s.Snapshot().FinalImagesRefreshing {
+		t.Fatalf("got %d registry reads, want two final image reads and a completed refresh", reads)
+	}
+}
+
 func TestImageDigestChangeSurvivesRestartsAndFailedReads(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
 	s, _ := newFixture()

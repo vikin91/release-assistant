@@ -56,13 +56,20 @@
 {{end}}</svg>{{end}}
 {{define "refresh-images"}}
   {{if and .Configured (not .ViewingInactive)}}
-    <form method="post" action="/action" class="inline-form">
+    {{$refreshing := .Snapshot.ImagesRefreshing}}
+    <form method="post" action="{{profileAction .ProfileID}}" class="inline-form">
       <input type="hidden" name="kind" value="refresh-images">
       <input type="hidden" name="tab" value="{{.Tab}}">
       <input type="hidden" name="csrf" value="{{.CSRF}}">
       <input type="hidden" name="generation" value="{{.Snapshot.Generation}}">
+      {{if eq .Tab "acs-release"}}
+        <input type="hidden" name="repo" value="{{.ACS.Source.Repo}}">
+        <input type="hidden" name="tag" value="{{.ACS.FinalTag.Name}}">
+        <input type="hidden" name="sha" value="{{.ACS.FinalTag.SHA}}">
+        {{$refreshing = .Snapshot.FinalImagesRefreshing}}
+      {{end}}
       <button type="submit">Refresh images</button>
-      {{if .Snapshot.ImagesRefreshing}}<span class="muted" role="status">Checking Quay…</span>{{end}}
+      {{if $refreshing}}<span class="muted" role="status">Checking Quay…</span>{{end}}
     </form>
   {{end}}
 {{end}}

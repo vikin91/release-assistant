@@ -17,6 +17,7 @@
       {{template "fetch-acs-tags" .}}
       {{with .Snapshot.FinalImageError}}<p class="muted">Unable to load image checks. {{.}}</p>{{end}}
       {{template "acs-image-summary" .}}
+      {{template "refresh-images" .}}
       {{template "acs-image-results" .}}
     </section>
     {{template "rc-validation" .}}

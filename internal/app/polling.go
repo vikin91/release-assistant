@@ -69,9 +69,9 @@ func (r pollRecord) next(interval time.Duration, startupUntil time.Time) time.Ti
 	return normal
 }
 
-// due reports whether this target has no observation or its current interval elapsed.
-func (r pollRecord) due(identity string, now, next time.Time) bool {
-	return r.finished.IsZero() || r.identity != identity || !now.Before(next)
+// due reports whether identity, a refresh request, or the interval requires another read.
+func (r pollRecord) due(job pollJob, now, next time.Time) bool {
+	return r.finished.IsZero() || r.identity != job.identity || r.imageRefresh != job.imageRefresh || !now.Before(next)
 }
 
 func (s *Session) tagPollJob(source release.Source) pollJob {
@@ -130,7 +130,9 @@ func (s *Session) pollJobs(source release.Source) []pollJob {
 	checkIdentity := identity
 	if finalSHA != "" {
 		checkIdentity += "/" + final.Tag + ":" + finalSHA
-		jobs = append(jobs, pollJob{kind: pollFinalImages, setting: ReleaseImages, identity: final.Tag + ":" + finalSHA})
+		jobs = append(jobs, pollJob{
+			kind: pollFinalImages, setting: ReleaseImages, identity: final.Tag + ":" + finalSHA, imageRefresh: s.finalImageRefresh,
+		})
 	}
 	if _, verified := s.tagCheckTarget(repo); verified != "" || finalSHA != "" {
 		jobs = append(jobs, pollJob{kind: pollTagChecks, setting: tagChecks, identity: checkIdentity})
@@ -154,7 +156,6 @@ func (s *Session) pollJobs(source release.Source) []pollJob {
 		for _, component := range s.config.Components {
 			fmt.Fprintf(&images, "/%s:%s", s.choices.Tags[component.Name], s.confirmedSHAs[component.Name])
 		}
-		fmt.Fprintf(&images, "/%d", s.imageRefresh)
 		jobs = append(jobs, pollJob{kind: pollImages, setting: ReleaseImages, identity: images.String(), imageRefresh: s.imageRefresh})
 	}
 	if acs && s.canReadBranchVulnerabilities() {
@@ -214,7 +215,7 @@ func (s *Session) monitor(ctx context.Context, generation uint64, source release
 			}
 			record := s.polls[job.id(source)]
 			at := record.next(s.options.RefreshIntervals[job.setting], s.startupUntil)
-			if record.due(job.identity, now, at) {
+			if record.due(job, now, at) {
 				due = append(due, job)
 				continue
 			}
@@ -344,7 +345,8 @@ func (s *Session) runPoll(ctx context.Context, generation, revision uint64, sour
 	id := job.id(source)
 	previous := s.polls[id]
 	next := previous.next(s.options.RefreshIntervals[job.setting], s.startupUntil)
-	current := generation == s.generation && revision == s.workRevision && previous.due(job.identity, time.Now(), next) && slices.Contains(s.pollJobs(source), job)
+	current := generation == s.generation && revision == s.workRevision &&
+		previous.due(job, time.Now(), next) && slices.Contains(s.pollJobs(source), job)
 	s.mu.Unlock()
 	if !current {
 		return
@@ -362,7 +364,7 @@ func (s *Session) runPoll(ctx context.Context, generation, revision uint64, sour
 	record := pollRecord{identity: job.identity, finished: now, imageRefresh: job.imageRefresh}
 	if err != nil {
 		record.failures = 1
-		if previous.identity == job.identity {
+		if previous.identity == job.identity && previous.imageRefresh == job.imageRefresh {
 			record.failures += previous.failures
 		}
 		delay := min(s.options.Poll, s.options.BackoffCap)

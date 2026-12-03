@@ -41,7 +41,8 @@ func (s *Session) refreshFinalImages(ctx context.Context, generation, revision u
 	s.mu.Lock()
 	config := s.config
 	target, sha := s.repos[source.Name].FinalRelease()
-	force := s.polls[job.id(source)].identity != job.identity
+	previous := s.polls[job.id(source)]
+	force := previous.identity != job.identity || previous.imageRefresh != job.imageRefresh
 	current := generation == s.generation && revision == s.workRevision
 	s.mu.Unlock()
 	if !current || sha == "" || job.identity != target.Tag+":"+sha {
