@@ -95,7 +95,7 @@ func TestReadBranchImageDigestRequiresMatchingSuccessfulRun(t *testing.T) {
 		"successful push": {
 			"main-on-push", "release-4.10", "head", "True", repository + ":commit-tag", "IMAGE_", 42, true,
 		},
-		"successful retag": {
+		"successful archived retag": {
 			"retag-main", "refs/heads/release-4.10", "head", "True", repository + "@" + digest, "RESULTING_", 42, true,
 		},
 		"tag on same commit": {
@@ -122,6 +122,16 @@ func TestReadBranchImageDigestRequiresMatchingSuccessfulRun(t *testing.T) {
 			transport := roundTrip(func(req *http.Request) (*http.Response, error) {
 				if req.URL.Path != "/apis/tekton.dev/v1/namespaces/"+ns+"/pipelineruns/"+run {
 					t.Fatalf("unexpected API path %s", req.URL.Path)
+				}
+				if req.URL.Host == host && test.job == "retag-main" {
+					return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Request: req}, nil
+				}
+				wantHost := host
+				if test.job == "retag-main" {
+					wantHost = kubeArchiveHost
+				}
+				if req.URL.Host != wantHost {
+					t.Fatalf("unexpected PipelineRun host %s, want %s", req.URL.Host, wantHost)
 				}
 				body := fmt.Sprintf(`{"metadata":{"name":%q,"namespace":%q,"annotations":{
 					"pipelinesascode.tekton.dev/repo-url":"https://github.com/stackrox/stackrox",

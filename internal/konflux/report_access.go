@@ -27,9 +27,9 @@ var (
 
 type (
 	runAccess struct {
-		health              *healthProbe
-		token, api, archive string
-		namespace, run      string
+		health                  *healthProbe
+		token, api, archive     string
+		cluster, namespace, run string
 	}
 
 	runMetadata struct {
@@ -77,8 +77,8 @@ func (a *Adapter) openRun(ctx context.Context, appID int64, location string) (ru
 	}
 	return runAccess{
 		health: &a.health, token: login.token, api: "https://" + host,
-		archive:   "https://tekton-results-tekton-results.apps." + cluster + "/apis/results.tekton.dev/v1alpha2/parents/",
-		namespace: namespace, run: path[2],
+		archive: "https://tekton-results-tekton-results.apps." + cluster + "/apis/results.tekton.dev/v1alpha2/parents/",
+		cluster: cluster, namespace: namespace, run: path[2],
 	}, nil
 }
 
@@ -118,7 +118,13 @@ func (a *Adapter) readBranchPushRun(ctx context.Context, source release.Source, 
 		return access, run, err
 	}
 	code, err := access.live(ctx, "/apis/tekton.dev/v1", "pipelineruns/"+access.run, &run)
-	if code == http.StatusNotFound {
+	if code == http.StatusNotFound && access.cluster == kubeArchiveCluster {
+		address := "https://" + kubeArchiveHost + pipelineRunPrefix + access.namespace + "/pipelineruns/" + access.run
+		_, err = access.health.read(ctx, address, access.token, "application/json", &run)
+		if err != nil {
+			err = fmt.Errorf("KubeArchive: %w", err)
+		}
+	} else if code == http.StatusNotFound {
 		var data []byte
 		data, _, err = access.archived(ctx, "PipelineRun", "data.metadata.name == "+strconv.Quote(access.run))
 		if err == nil {

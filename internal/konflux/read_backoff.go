@@ -41,6 +41,7 @@ type (
 	planReads    struct {
 		unavailable, deferred atomic.Bool
 		login                 *ocLogin
+		missingPipelineRuns   sync.Map
 	}
 	readBackoff struct {
 		base          http.RoundTripper
@@ -96,6 +97,25 @@ func (t *readBackoff) issues() []ReadIssue {
 }
 
 func (t *readBackoff) RoundTrip(req *http.Request) (*http.Response, error) {
+	reads, _ := req.Context().Value(planReadsKey{}).(*planReads)
+	if reads != nil {
+		if path := pipelineRunArchiveQuery(req); path != "" {
+			if _, missing := reads.missingPipelineRuns.LoadAndDelete(path); !missing {
+				return nil, errors.New("KubeArchive lookup requires a PipelineRun API HTTP 404")
+			}
+			return t.readKubeArchiveRecord(req, path)
+		}
+	}
+	resp, err := t.roundTrip(req)
+	if reads != nil && err == nil && resp.StatusCode == http.StatusNotFound &&
+		req.Method == http.MethodGet && req.URL.Scheme == "https" && req.URL.Host == "api."+kubeArchiveCluster &&
+		pipelineRunAPIPath.MatchString(req.URL.Path) {
+		reads.missingPipelineRuns.Store(req.URL.Path, struct{}{})
+	}
+	return resp, err
+}
+
+func (t *readBackoff) roundTrip(req *http.Request) (*http.Response, error) {
 	cluster, endpoint := readEndpoint(req)
 	if cluster == "" {
 		return t.base.RoundTrip(req)
@@ -270,6 +290,9 @@ func readEndpoint(req *http.Request) (cluster, endpoint string) {
 	}
 	switch {
 	case strings.HasPrefix(req.URL.Path, "/apis/tekton.dev/"):
+		if host == kubeArchiveHost {
+			return kubeArchiveCluster, "KubeArchive"
+		}
 		if cluster, ok := strings.CutPrefix(host, "api."); ok {
 			return cluster, pipelineRunAPI
 		}
